@@ -1,77 +1,113 @@
 ---
-title: "Deployment options"
+title: "Deploy Filament on Kubernetes, Railway, Render or DigitalOcean"
 sidebarTitle: "Overview"
-description: "Choose how and where to run Filament, as a single binary, on Kubernetes with Helm, on a PaaS like Railway or Render, or embedded in Go."
+description: "Choose where to run Filament as a shared service. Kubernetes with Helm for production, Railway or Render for a simpler setup, or DigitalOcean to evaluate."
 ---
 
-Filament runs as separate server and control-plane services backed by a
-datastore, an event bus, and a secret provider. Kubernetes with Helm is the
-recommended production deployment. Railway and Render are alternatives when
-Kubernetes worker Jobs are not available. DigitalOcean provides a
-single-process evaluation deployment.
+A deployed Filament is a small set of services that your whole team shares. Pick a platform, then follow its guide.
 
-## Deployment options
+<CardGroup cols={2}>
+  <Card href="/pages/guides/deployment/kubernetes">
+    <span className="card-kicker">Production</span>
+    <span className="card-name">Kubernetes</span>
+    Each run gets its own worker, sized on its own. Installed with Helm.
+  </Card>
+  <Card href="/pages/guides/deployment/railway">
+    <span className="card-kicker">Simpler</span>
+    <span className="card-name">Railway</span>
+    Runs share one long-lived worker. No Kubernetes needed.
+  </Card>
+  <Card href="/pages/guides/deployment/render">
+    <span className="card-kicker">Simpler</span>
+    <span className="card-name">Render</span>
+    One-click Blueprint with managed PostgreSQL.
+  </Card>
+  <Card href="/pages/guides/deployment/digitalocean">
+    <span className="card-kicker">Evaluate</span>
+    <span className="card-name">DigitalOcean</span>
+    One service, one click. State doesn't persist.
+  </Card>
+</CardGroup>
 
-| Platform | Run execution | Best for |
-|---|---|---|
-| [Kubernetes](/pages/guides/deployment/kubernetes) | One worker Job per run | Production deployments with isolated, independently configured workers |
-| [Railway](/pages/guides/deployment/railway) | In a long-lived worker service | Simpler deployments on a platform without a Kubernetes Jobs API |
-| [Render](/pages/guides/deployment/render) | In a long-lived worker service | One-click Blueprint deployments with managed PostgreSQL |
-| [DigitalOcean](/pages/guides/deployment/digitalocean) | Inside the standalone service | One-click testing and evaluation with ephemeral state |
+Don't want to run it yourself? [Galaxy Cloud](https://docs.getgalaxy.io) runs Filament for you.
 
-Kubernetes, Railway, and Render run the server and control plane as separate
-services. The DigitalOcean template uses the standalone image to fit the
-platform's one-service Deploy to DO template format.
+## What you deploy
 
-<Warning>
-Run exactly one control-plane replica. Multiple replicas may race while
-coordinating schedules and runs.
-</Warning>
+<Visibility for="humans">
+<div className="gx-flow" role="img" aria-label="The server takes requests, the control plane schedules runs, and workers move the data">
+  <div className="gx-flow-group">
+    <div className="gx-flow-label">A Filament deployment</div>
+    <div className="gx-flow-row">
+      <div className="gx-node"><div className="gx-node-title">Server</div><div className="gx-node-sub">API and web app</div></div>
+      <div className="gx-flow-arrow" />
+      <div className="gx-node"><div className="gx-node-title">Control plane</div><div className="gx-node-sub">schedules runs</div></div>
+      <div className="gx-flow-arrow" />
+      <div className="gx-node gx-node-accent"><div className="gx-node-title">Worker</div><div className="gx-node-sub">moves the data</div></div>
+    </div>
+  </div>
+</div>
+</Visibility>
 
-## Service architecture
+<Visibility for="agents">
+  The server takes requests, the control plane schedules runs, and workers move the data.
 
-**Server** serves the API and web application. It accepts connection,
-pipeline, and run requests and persists them through the configured datastore.
+  1. A Filament deployment: Server (API and web app), Control plane (schedules runs), Worker (moves the data)
+</Visibility>
 
-**Control plane** manages schedules and coordinates runs. With Kubernetes
-dispatch it creates worker Jobs and tracks their progress. With worker dispatch
-it leaves execution to a long-lived worker.
+<Visibility for="humans">
+<div className="gx-points">
+  <div>
+    <div className="gx-point-label">Server</div>
+    <p>Serves the API and the web app. It takes connection, pipeline and run requests and saves them.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Control plane</div>
+    <p>Manages schedules and coordinates runs. Run exactly one replica, because several can race.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Worker</div>
+    <p>The one process that holds the connectors. It answers the server's connector questions and executes runs.</p>
+  </div>
+</div>
+</Visibility>
 
-**Worker** is the one process that links connector drivers. A persistent
-worker answers the server's connector calls: specs, config checks, discovery,
-and column inspection. The same image executes runs, either as a Job per run
-or as a long-lived process.
+<Visibility for="agents">
+  - **Server**: Serves the API and the web app. It takes connection, pipeline and run requests and saves them.
+  - **Control plane**: Manages schedules and coordinates runs. Run exactly one replica, because several can race.
+  - **Worker**: The one process that holds the connectors. It answers the server's connector questions and executes runs.
+</Visibility>
 
-The server and control plane coordinate through the datastore and event bus;
-they do not call each other directly. Both call the persistent worker for
-anything that needs a connector.
+The server and the control plane never call each other. They coordinate through the datastore and the event bus.
+
+## What it depends on
+
+| | What it does | Default |
+| --- | --- | --- |
+| **Datastore** | Keeps run state, checkpoints, connections, pipelines and schedules | PostgreSQL |
+| **Event bus** | Carries run requests and progress events | NATS JetStream |
+| **Secret provider** | Stores or resolves connector credentials | Encrypted in the datastore. AWS Secrets Manager is also supported. |
+
+The default secret provider needs a base64-encoded AES encryption key. See [Configuration](/pages/guides/deployment/configuration).
 
 ## Where runs execute
 
-The control plane's `DISPATCH_MODE` determines where runs execute:
+The control plane's `DISPATCH_MODE` decides.
 
-- `kubernetes`, the default, creates one worker Job per run. Each run receives
-  its own container and resource configuration. Workers report heartbeats, and
-  the reaper fails runs whose heartbeats become stale.
-- `worker` dispatches nothing. A long-lived worker started with `-execute`
-  consumes requested runs from the event bus; every run shares that worker's
-  CPU and memory. Deployments without Kubernetes use this mode.
+| | `kubernetes` | `worker` |
+| --- | --- | --- |
+| **A run executes in** | Its own worker Job | One long-lived worker, started with `-execute` |
+| **CPU and memory** | Set for each run | Shared by every run |
+| **Use it on** | Kubernetes. This is the default. | Railway, Render and anywhere without Kubernetes |
 
-Both modes use the same runner; dispatch changes where it runs, not how a
-pipeline behaves.
+Both modes use the same runner. Dispatch changes where a pipeline runs, not how it behaves.
 
-## Runtime dependencies
+## Next steps
 
-A Filament deployment provides three runtime dependencies:
-
-- **Datastore** persists run state, checkpoints, connections, pipelines, and
-  schedules. The packaged server and control-plane deployment uses PostgreSQL.
-- **Event bus** carries run requests and progress events between runtime
-  modules. The packaged deployment uses NATS JetStream.
-- **Secret provider** stores or resolves connector credentials. The default
-  provider stores encrypted secrets in the configured datastore; AWS Secrets
-  Manager is also supported.
-
-The datastore-backed secret provider requires a base64-encoded AES encryption
-key. Provider selection and connection settings are covered in
-[Configuration](/pages/guides/deployment/configuration).
+<CardGroup cols={2}>
+  <Card title="Configuration" href="/pages/guides/deployment/configuration">
+    Every environment variable, by service.
+  </Card>
+  <Card title="Metrics" href="/pages/guides/deployment/metrics">
+    What Filament exports, and how to collect it.
+  </Card>
+</CardGroup>

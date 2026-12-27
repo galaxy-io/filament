@@ -14,7 +14,25 @@ reads. Use `metronome@v2` to pin this API selection. `metronome` resolves to it.
 The connector is in preview. Its API contracts and shared engine have been
 checked locally, but live account reads have not been validated.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Metronome** and select **Connect**. Fill in the settings below and create the connection.
+
+    <img className="shot" src="/images/screenshots/form-source-metronome.png" alt="The Metronome source connection form" />
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-metronome --source-connector metronome
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -37,12 +55,17 @@ endpoint. Discovery alone does not test access.
 
 ## Resources
 
+<AccordionGroup>
+<Accordion title="Show all resources">
+
 The default selection includes billable metrics, customers, products, rate cards,
 pricing units, custom field keys, account billing providers, customer billing
 configurations, contracts, commits, credits, packages, and invoices. All other
 resources are opt-in.
 
-### Customers and reference data
+**Customers and reference data**
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint | Parent |
 |---|---|---|
@@ -56,7 +79,11 @@ resources are opt-in.
 | `customer_billing_configurations` | `POST /v1/getCustomerBillingProviderConfigurations` | `customers` |
 | `customer_billable_metrics` | `GET /v1/customers/{customer_id}/billable-metrics` | `customers` |
 
-### Contracts, commitments, and packages
+</div>
+
+**Contracts, commitments, and packages**
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint | Parent |
 |---|---|---|
@@ -72,7 +99,11 @@ resources are opt-in.
 | `packages` | `POST /v1/packages/list` |  |
 | `package_contracts` | `POST /v1/packages/listContractsOnPackage` | `packages` |
 
-### Invoices, usage, and rates
+</div>
+
+**Invoices, usage, and rates**
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint | Parent |
 |---|---|---|
@@ -84,7 +115,11 @@ resources are opt-in.
 | `net_balances` | `POST /v1/contracts/customerBalances/getNetBalance` | `customers, pricing_units` |
 | `net_quantity_balances` | `POST /v1/contracts/customerBalances/getNetBalance` | `customers` |
 
-### Notifications
+</div>
+
+**Notifications**
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint | Parent |
 |---|---|---|
@@ -92,13 +127,21 @@ resources are opt-in.
 | `offset_notifications` | `POST /v2/notifications/offset/list` |  |
 | `system_notifications` | `POST /v2/notifications/system/list` |  |
 
-### Administration
+</div>
+
+**Administration**
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint | Parent |
 |---|---|---|
 | `services` | `GET /v1/services` |  |
 
-### Account-specific features
+</div>
+
+**Account-specific features**
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint | Parent |
 |---|---|---|
@@ -108,7 +151,11 @@ resources are opt-in.
 | `spend_invoice_breakdowns` | `POST /v1/customers/{customer_id}/invoices/spend-breakdowns` | `customers` |
 | `contract_named_schedules` | `POST /v1/contracts/listNamedSchedules` | `customers` |
 
-### Legacy Plans and amendments
+</div>
+
+**Legacy Plans and amendments**
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint | Parent |
 |---|---|---|
@@ -122,6 +169,8 @@ resources are opt-in.
 | `credit_grants` | `POST /v1/credits/listGrants` |  |
 | `credit_ledger_entries` | `POST /v1/credits/listEntries` |  |
 | `customer_costs` | `GET /v1/customers/{customer_id}/costs` | `customers` |
+
+</div>
 
 Each list emits one row per returned object. Related line items, ledgers,
 contract terms, subscription schedules, package terms, and notification policies
@@ -164,7 +213,7 @@ and ledgers exclude voided grants upstream. Legacy costs do not support plans
 with UNIQUE billable metrics. See the
 [legacy Plans reference](https://docs.metronome.com/api-reference/plans/list-plans).
 
-### Coverage boundaries
+**Coverage boundaries**
 
 The resource set reconciles the published Contracts and legacy Plans indexes
 with the official OpenAPI read operations. Individual lookups for customers,
@@ -186,7 +235,11 @@ lookups. The API offers no raw-event listing. For raw events and large accounts,
 use Metronome's [data export](https://docs.metronome.com/guides/reporting-insights/data-export/overview)
 to a warehouse or object store.
 
+</Accordion>
+</AccordionGroup>
+
 ## Webhooks
+
 
 With `ingestion` set to `webhooks` or `both`, the connection offers two
 resources that hold the notifications Metronome pushes to a
@@ -239,6 +292,7 @@ describes.
 
 ## Modes
 
+
 All resources use full reads. Creation dates, usage windows, and effective dates
 do not establish update-watermark semantics for mutable billing records.
 Repeated full reads refresh edited invoices, balances, ledgers, and contracts.
@@ -252,31 +306,21 @@ Other resources support upsert by the declared ID or parent-scoped key.
 Full upsert does not remove absent records. Full replace can reflect removals
 only within the selected visibility, interval, and upstream retention.
 
-## Behavior
+## Go deeper
 
-- **Auth** uses bearer authentication against `https://api.metronome.com`.
-- **Pagination** follows URL `next_page`, body `next_page`, or body `cursor` as
-  specified by each endpoint. Null cursors end a read. General listings request
-  50 rows, contracts request 20, commitment lists request 25, and seat history
-  requests 10. Short pages do not end a read while a continuation cursor exists.
-- **System notifications** use the documented single-request endpoint. Its
-  schema contains a nullable cursor but documents no continuation parameter.
-  A nonempty cursor fails the read instead of silently dropping more data.
-  Such a response requires upstream clarification of the continuation contract.
-- **Parents** are fetched for selected child resources even when the parent is
-  not selected for output. Customer reads walk active and archived lists by
-  default. Products, packages, contracts, commitments, billing configurations,
-  and threshold notifications explicitly request archived data where supported.
-  Other listings retain upstream visibility defaults.
-- **Recovery** restarts child reads and configured lookup loops. Ordinary
-  top-level cursor reads can resume saved pagination state. These checkpoints
-  are not update-based incremental replication.
-- **Rate limits** use the shared HTTP retry handling for 429 responses and server
-  errors, honoring `Retry-After` when supplied. Metronome reports whether a
-  throttle applies to the client or customer through
-  `X-Metronome-Rate-Limit-Type`. See [API status codes](https://docs.metronome.com/api-reference/status-codes).
-- **Errors** remain visible. Missing permissions and unavailable account features
-  are not converted into empty data.
-- **Consistency** follows the upstream reads. Requests across customers and API
-  families do not form an atomic billing snapshot. Archived status can change
-  while active and archived customer passes are running.
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | Uses bearer authentication against `https://api.metronome.com`. |
+| **Pagination** | Follows URL `next_page`, body `next_page`, or body `cursor` as specified by each endpoint. Null cursors end a read. General listings request 50 rows, contracts request 20, commitment lists request 25, and seat history requests 10. Short pages do not end a read while a continuation cursor exists. |
+| **System notifications** | Use the documented single-request endpoint. Its schema contains a nullable cursor but documents no continuation parameter. A nonempty cursor fails the read instead of silently dropping more data. Such a response requires upstream clarification of the continuation contract. |
+| **Parents** | Are fetched for selected child resources even when the parent is not selected for output. Customer reads walk active and archived lists by default. Products, packages, contracts, commitments, billing configurations, and threshold notifications explicitly request archived data where supported. Other listings retain upstream visibility defaults. |
+| **Recovery** | Restarts child reads and configured lookup loops. Ordinary top-level cursor reads can resume saved pagination state. These checkpoints are not update-based incremental replication. |
+| **Rate limits** | Use the shared HTTP retry handling for 429 responses and server errors, honoring `Retry-After` when supplied. Metronome reports whether a throttle applies to the client or customer through `X-Metronome-Rate-Limit-Type`. See [API status codes](https://docs.metronome.com/api-reference/status-codes). |
+| **Errors** | Remain visible. Missing permissions and unavailable account features are not converted into empty data. |
+| **Consistency** | Follows the upstream reads. Requests across customers and API families do not form an atomic billing snapshot. Archived status can change while active and archived customer passes are running. |
+
+</Accordion>
+</AccordionGroup>

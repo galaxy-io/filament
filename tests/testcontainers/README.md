@@ -86,7 +86,7 @@ func TestFoo(t *testing.T) {
 ### MySQL
 
 ```go
-mysql := testcontainers.MySQLContainer(t)
+mysql := testcontainers.SharedMySQL(t)
 mysql.DSN     // app connection to the test database
 mysql.DB      // connected *sql.DB
 mysql.RootDB  // admin handle for lifecycle assertions
@@ -94,6 +94,8 @@ mysql.RootDB  // admin handle for lifecycle assertions
 
 The server has row binlogs, GTIDs, and local infile enabled so the same
 container exercises snapshot, incremental, CDC, and sink loading behavior.
+Table names ignore case. Every acquisition after the first wipes the server
+back to an empty `test` database with no binlog or GTID history.
 
 ### SQL Server
 

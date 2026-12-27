@@ -5,6 +5,7 @@ import { KeyIcon, LinkBreakIcon, SlidersIcon } from "@phosphor-icons/react";
 import Button, { ButtonSize, ButtonVariant } from "@galaxy-io/dls/buttons/Button";
 import CopyButton from "@galaxy-io/dls/buttons/CopyButton";
 import Drawer, { DrawerSize } from "@galaxy-io/dls/drawer/Drawer";
+import { useOverlaySession } from "@galaxy-io/dls/hooks/useOverlaySession";
 import ErrorLayout from "@galaxy-io/dls/layout/ErrorLayout";
 import Flex, { AlignItems, FlexDirection } from "@galaxy-io/dls/layout/Flex";
 import PendingLayout from "@galaxy-io/dls/layout/PendingLayout";
@@ -28,8 +29,6 @@ import ConnectionDrawerWebhook from "@/pages/connections/components/drawer/Conne
 import ConnectionDrawerWebhookSecrets from "@/pages/connections/components/drawer/ConnectionDrawerWebhookSecrets";
 
 import { createGetConnectionInput, useGetConnectionQuery } from "@/api/queries/connections";
-
-import { useOverlaySession } from "@/hooks/useOverlaySession";
 
 import { IS_DEBUG } from "@/constants";
 

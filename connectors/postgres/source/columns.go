@@ -61,7 +61,7 @@ ORDER  BY a.attnum`
 		return nil, err
 	}
 	if len(cols) == 0 {
-		return nil, fmt.Errorf("resource %q has no columns (missing table?)", table)
+		return nil, &columnError{fmt.Errorf("resource %q has no columns (missing table?)", table)}
 	}
 	if selected, ok := s.selected[table]; ok {
 		return selectColumns(table, cols, selected)
@@ -85,7 +85,7 @@ func selectColumns(table string, cols []column, selected []string) ([]column, er
 	}
 	if len(keep) > 0 {
 		missing := slices.Sorted(maps.Keys(keep))
-		return nil, fmt.Errorf("resource %q: selected columns missing: %s", table, strings.Join(missing, ", "))
+		return nil, &columnError{fmt.Errorf("resource %q: selected columns missing: %s", table, strings.Join(missing, ", "))}
 	}
 	return out, nil
 }

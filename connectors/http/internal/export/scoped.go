@@ -202,7 +202,7 @@ func exportTracker(res manifest.Resource, enabled bool, seed string, overlap int
 	if !ok {
 		return nil, fmt.Errorf("export incremental cursor field is missing")
 	}
-	spec.CursorPath = field.Path
+	spec.CursorPath, spec.CursorUnit = field.Path, field.Unit
 	spec.OverlapSeconds = overlap
 	return incremental.New(spec, res.Name, seed)
 }

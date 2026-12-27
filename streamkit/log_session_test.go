@@ -875,3 +875,116 @@ func TestLogSessionYieldIsNotCaughtUp(t *testing.T) {
 		t.Fatalf("the rejoining table's window covered %v", c.Positions)
 	}
 }
+
+// awaitingTurn declines every turn, waiting for the log to reach at.
+type awaitingTurn struct{ at uint64 }
+
+func (a *awaitingTurn) Turn(context.Context, filament.StreamRecordSink, filament.Position) (filament.Coverage, bool, error) {
+	return filament.Coverage{}, false, nil
+}
+
+func (a *awaitingTurn) Close(context.Context) {}
+
+func (a *awaitingTurn) Awaiting() (filament.Position, bool) { return logPos(a.at), a.at > 0 }
+
+// A log read that follows a turn waiting for a position ends at the first
+// transaction that reaches it, however long the boundary allows.
+func TestLogSessionEndsWhereATurnWaits(t *testing.T) {
+	transport := &fakeTransport{events: make(chan fakeEvent), wait: time.Hour}
+	turn := &awaitingTurn{at: 40}
+	s := newTestLogSession(t, transport, turn, nil)
+	go transport.keepBusy(t.Context())
+	long := filament.Boundary{MaxRecords: 1 << 20, MaxWait: time.Minute, MaxAge: time.Minute}
+	began := time.Now()
+	c, err := s.Read(t.Context(), &controlLog{}, long)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(c.Positions[logDomain].Value); got != "41" {
+		t.Fatalf("read ended at %s, want 41, the first commit past 40", got)
+	}
+	if took := time.Since(began); took > 10*time.Second {
+		t.Fatalf("read took %s", took)
+	}
+	if err := s.Acknowledge(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	// A position the session reported says nothing of where its decoder is,
+	// which may read it again: only a decoded commit ends the read.
+	turn.at = 3
+	if c, err = s.Read(t.Context(), &controlLog{}, long); err != nil || len(c.Positions) == 0 {
+		t.Fatalf("a read awaiting a reported position = %+v %v, want a commit", c, err)
+	}
+	if err := s.Acknowledge(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	// Once there, a read waits for nothing and runs to its boundary.
+	turn.at = 0
+	short := filament.Boundary{MaxRecords: 1 << 20, MaxWait: time.Minute, MaxAge: 200 * time.Millisecond}
+	if c, err = s.Read(t.Context(), &controlLog{}, short); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := strconv.Atoi(string(c.Positions[logDomain].Value)); n < 60 {
+		t.Fatalf("an unawaited read ended at %d", n)
+	}
+}
+
+func TestLogSessionPumpFailureOnShutdown(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	s := &LogSession[fakeEvent]{}
+	if !errors.Is(s.pumpFailure(ctx), context.Canceled) {
+		t.Fatal("clean pump shutdown lost cancellation")
+	}
+	if err := s.pumpFailure(t.Context()); err == nil || errors.Is(err, context.Canceled) {
+		t.Fatalf("unexpected closure: %v", err)
+	}
+	s.pumpErr = errors.New("transport failed")
+	if !errors.Is(s.pumpFailure(ctx), s.pumpErr) {
+		t.Fatal("shutdown masked a transport failure")
+	}
+}
+
+type guardedDecoder struct {
+	fakeDecoder
+	holding, released bool
+	cancel            context.CancelFunc
+}
+
+func (d *guardedDecoder) HoldCut() bool { return d.holding }
+func (d *guardedDecoder) EndRead()      { d.released = true }
+func (d *guardedDecoder) Decode(ctx context.Context, out filament.StreamRecordSink, e fakeEvent) (LogStep, error) {
+	d.holding = e.pos < 20
+	if d.cancel != nil {
+		d.cancel()
+	}
+	return d.fakeDecoder.Decode(ctx, out, e)
+}
+
+func TestLogSessionGuard(t *testing.T) {
+	for _, cancelRead := range []bool{false, true} {
+		transport := &fakeTransport{events: make(chan fakeEvent, 8)}
+		guard := &guardedDecoder{}
+		s := startLogSession(t, transport, func(o *LogSessionOptions[fakeEvent]) { o.Decoder = guard })
+		transport.events <- fakeEvent{kind: 'S', pos: 10}
+		if !cancelRead {
+			transport.events <- fakeEvent{kind: 'S', pos: 20}
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		if cancelRead {
+			guard.cancel = cancel
+		}
+		coverage, err := s.Read(ctx, &controlLog{}, filament.Boundary{MaxRecords: 1, MaxBytes: 1, MaxWait: time.Second})
+		cancel()
+		if !guard.released {
+			t.Fatal("guard leaked")
+		}
+		if cancelRead {
+			if !errors.Is(err, context.Canceled) || len(coverage.Positions) != 0 {
+				t.Fatalf("returned partial coverage on cancellation: %+v %v", coverage, err)
+			}
+		} else if err != nil || string(coverage.Positions[logDomain].Value) != "20" {
+			t.Fatalf("cut early: %+v %v", coverage, err)
+		}
+	}
+}

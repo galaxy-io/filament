@@ -1,0 +1,244 @@
+# Releases track shipped work through release pipelines and stages. The
+# releases feature must be enabled in the workspace.
+resources:
+  - name: release_pipelines
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      approximate_release_count: {path: approximateReleaseCount, type: int64, nullable: true}
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      auto_generate_release_notes_on_completion: {path: autoGenerateReleaseNotesOnCompletion, type: bool, nullable: true}
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      include_path_patterns: {path: includePathPatterns, type: json, nullable: true}
+      is_production: {path: isProduction, type: bool, nullable: true}
+      latest_release_note_id: {path: latestReleaseNote.id, type: string, nullable: true}
+      name: string?
+      release_note_template_id: {path: releaseNoteTemplate.id, type: string, nullable: true}
+      rollover_issues_on_completion: {path: rolloverIssuesOnCompletion, type: bool, nullable: true}
+      slug_id: {path: slugId, type: string, nullable: true}
+      trashed: bool?
+      type: string?
+      updated_at: {path: updatedAt, type: timestamptz}
+      url: string?
+      teams: {path: teams.nodes, type: json, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query ReleasePipelines($first: Int!, $after: String, $updatedAfter: DateTimeOrDuration!) {
+            releasePipelines(first: $first, after: $after, includeArchived: true, orderBy: updatedAt, filter: { updatedAt: { gt: $updatedAfter } }) {
+              nodes {
+                id approximateReleaseCount archivedAt autoGenerateReleaseNotesOnCompletion createdAt
+                includePathPatterns isProduction latestReleaseNote { id } name releaseNoteTemplate { id }
+                rolloverIssuesOnCompletion slugId trashed type updatedAt url teams(first: 50) { nodes { id } }
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 50
+          updatedAfter: "1970-01-01T00:00:00Z"
+    response:
+      records: $.data.releasePipelines.nodes
+      pagination:
+        cursor:
+          response: data.releasePipelines.pageInfo.endCursor
+          request: body.variables.after
+          more: data.releasePipelines.pageInfo.hasNextPage
+          null_terminates: true
+    incremental:
+      cursor_field: updated_at
+      start_param: variables.updatedAfter
+      inject_into: body
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: release_pipelines_updated_at
+      comparator: time
+  - name: release_stages
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      color: string?
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      frozen: bool?
+      name: string?
+      pipeline_id: {path: pipeline.id, type: string, nullable: true}
+      position: float64?
+      type: string?
+      updated_at: {path: updatedAt, type: timestamptz}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query ReleaseStages($first: Int!, $after: String, $updatedAfter: DateTimeOrDuration!) {
+            releaseStages(first: $first, after: $after, includeArchived: true, orderBy: updatedAt, filter: { updatedAt: { gt: $updatedAfter } }) {
+              nodes {
+                id archivedAt color createdAt frozen name pipeline { id } position type updatedAt
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+          updatedAfter: "1970-01-01T00:00:00Z"
+    response:
+      records: $.data.releaseStages.nodes
+      pagination:
+        cursor:
+          response: data.releaseStages.pageInfo.endCursor
+          request: body.variables.after
+          more: data.releaseStages.pageInfo.hasNextPage
+          null_terminates: true
+    incremental:
+      cursor_field: updated_at
+      start_param: variables.updatedAfter
+      inject_into: body
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: release_stages_updated_at
+      comparator: time
+  - name: releases
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      auto_archived_at: {path: autoArchivedAt, type: timestamptz, nullable: true}
+      canceled_at: {path: canceledAt, type: timestamptz, nullable: true}
+      commit_sha: {path: commitSha, type: string, nullable: true}
+      completed_at: {path: completedAt, type: timestamptz, nullable: true}
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      creator_id: {path: creator.id, type: string, nullable: true}
+      current_progress: {path: currentProgress, type: json, nullable: true}
+      description: string?
+      issue_count: {path: issueCount, type: int64, nullable: true}
+      name: string?
+      pipeline_id: {path: pipeline.id, type: string, nullable: true}
+      progress_history: {path: progressHistory, type: json, nullable: true}
+      slug_id: {path: slugId, type: string, nullable: true}
+      stage_id: {path: stage.id, type: string, nullable: true}
+      start_date: {path: startDate, type: date, nullable: true}
+      started_at: {path: startedAt, type: timestamptz, nullable: true}
+      target_date: {path: targetDate, type: date, nullable: true}
+      trashed: bool?
+      updated_at: {path: updatedAt, type: timestamptz}
+      url: string?
+      version: string?
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query Releases($first: Int!, $after: String, $updatedAfter: DateTimeOrDuration!) {
+            releases(first: $first, after: $after, includeArchived: true, orderBy: updatedAt, filter: { updatedAt: { gt: $updatedAfter } }) {
+              nodes {
+                id archivedAt autoArchivedAt canceledAt commitSha completedAt createdAt creator { id }
+                currentProgress description issueCount name pipeline { id } progressHistory slugId stage { id }
+                startDate startedAt targetDate trashed updatedAt url version
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+          updatedAfter: "1970-01-01T00:00:00Z"
+    response:
+      records: $.data.releases.nodes
+      pagination:
+        cursor:
+          response: data.releases.pageInfo.endCursor
+          request: body.variables.after
+          more: data.releases.pageInfo.hasNextPage
+          null_terminates: true
+    incremental:
+      cursor_field: updated_at
+      start_param: variables.updatedAfter
+      inject_into: body
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: releases_updated_at
+      comparator: time
+  - name: release_notes
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      document_content_id: {path: documentContent.id, type: string, nullable: true}
+      first_release_id: {path: firstRelease.id, type: string, nullable: true}
+      generation_status: {path: generationStatus, type: string, nullable: true}
+      last_release_id: {path: lastRelease.id, type: string, nullable: true}
+      pipeline_id: {path: pipeline.id, type: string, nullable: true}
+      release_count: {path: releaseCount, type: int64, nullable: true}
+      slug_id: {path: slugId, type: string, nullable: true}
+      title: string?
+      updated_at: {path: updatedAt, type: timestamptz}
+      url: string?
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query ReleaseNotes($first: Int!, $after: String, $updatedAfter: DateTimeOrDuration!) {
+            releaseNotes(first: $first, after: $after, includeArchived: true, orderBy: updatedAt, filter: { updatedAt: { gt: $updatedAfter } }) {
+              nodes {
+                id archivedAt createdAt documentContent { id } firstRelease { id } generationStatus
+                lastRelease { id } pipeline { id } releaseCount slugId title updatedAt url
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+          updatedAfter: "1970-01-01T00:00:00Z"
+    response:
+      records: $.data.releaseNotes.nodes
+      pagination:
+        cursor:
+          response: data.releaseNotes.pageInfo.endCursor
+          request: body.variables.after
+          more: data.releaseNotes.pageInfo.hasNextPage
+          null_terminates: true
+    incremental:
+      cursor_field: updated_at
+      start_param: variables.updatedAfter
+      inject_into: body
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: release_notes_updated_at
+      comparator: time
+  - name: issue_to_releases
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      issue_id: {path: issue.id, type: string, nullable: true}
+      release_id: {path: release.id, type: string, nullable: true}
+      updated_at: {path: updatedAt, type: timestamptz, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query IssueToReleases($first: Int!, $after: String) {
+            issueToReleases(first: $first, after: $after, includeArchived: true) {
+              nodes {
+                id archivedAt createdAt issue { id } release { id } updatedAt
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+    response:
+      records: $.data.issueToReleases.nodes
+      pagination:
+        cursor:
+          response: data.issueToReleases.pageInfo.endCursor
+          request: body.variables.after
+          more: data.issueToReleases.pageInfo.hasNextPage
+          null_terminates: true

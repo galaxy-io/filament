@@ -63,6 +63,7 @@ SELECT status FROM runs WHERE tenant_id = @tenant_id AND id = @run_id;
 UPDATE runs SET
     status = @status,
     ended_at = CASE WHEN cast(@stamp_ended AS boolean) THEN coalesce(ended_at, @ended_now) ELSE ended_at END,
+    resume_command_seq = 0,
     updated_at = @updated_at
 WHERE tenant_id = @tenant_id AND id = @run_id;
 
@@ -77,6 +78,7 @@ UPDATE runs SET
     started_at = NULL,
     ended_at = NULL,
     error = NULL,
+    resume_command_seq = @resume_command_seq,
     updated_at = @updated_at
 WHERE tenant_id = @tenant_id AND id = @run_id;
 
@@ -92,5 +94,5 @@ DELETE FROM runs WHERE tenant_id = @tenant_id AND pipeline_id = @pipeline_id AND
 DELETE FROM runs WHERE tenant_id = @tenant_id AND schedule_id = @schedule_id AND status = @status;
 
 -- name: LoadRun :one
-SELECT id, tenant_id, coalesce(schedule_id, '') AS schedule_id, status, request, records, bytes, created_at, scheduled_at, requested_at, started_at, ended_at, updated_at, coalesce(error, '') AS error, cpu_seconds, memory_peak_bytes
+SELECT id, tenant_id, coalesce(schedule_id, '') AS schedule_id, status, request, records, bytes, created_at, scheduled_at, requested_at, started_at, ended_at, updated_at, coalesce(error, '') AS error, cpu_seconds, memory_peak_bytes, resume_command_seq
 FROM runs WHERE tenant_id = @tenant_id AND id = @run_id;

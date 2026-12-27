@@ -62,3 +62,20 @@ func deliveryID(source ValueSource, header http.Header, body []byte) (string, er
 	}
 	return id, nil
 }
+
+func verifierID(legacy ValueSource, ingress *ValueSource) (ValueSource, error) {
+	if ingress == nil {
+		return legacy.canonical(), legacy.validate("delivery_id")
+	}
+	if legacy != (ValueSource{}) {
+		return ValueSource{}, fmt.Errorf("configure delivery_id on webhook ingress instead of verifier params")
+	}
+	return *ingress, nil
+}
+
+func optionalDeliveryID(source ValueSource, header http.Header, body []byte) (string, error) {
+	if source == (ValueSource{}) {
+		return "", nil
+	}
+	return deliveryID(source, header, body)
+}

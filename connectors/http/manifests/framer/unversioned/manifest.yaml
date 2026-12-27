@@ -1,0 +1,40 @@
+# Framer form submissions, pushed by a form's webhook destination. This source
+# only receives webhooks, so it declares no connection.
+# https://www.framer.com/help/articles/framer-form-webhook-setup/
+version: 1
+name: framer
+display_name: Framer
+description: Website builder for designing and publishing sites on a visual canvas, with built-in forms that collect visitor submissions such as contact requests and signups.
+dark_logo_url: https://cdn.getgalaxy.io/sources/source-icon-framer-dark.svg
+light_logo_url: https://cdn.getgalaxy.io/sources/source-icon-framer-light.svg
+
+# Framer signs each submission with HMAC-SHA256 over the raw body followed
+# directly by the submission ID, sent as sha256= and hex in Framer-Signature.
+# Framer-Webhook-Submission-Id names one submission and deduplicates Framer's
+# retries. The user types the secret into Framer, so Filament generates it.
+webhook:
+  verify:
+    profile: hmac
+    params:
+      signature: {header: Framer-Signature, prefix: "sha256="}
+      signed: "{body}{delivery_id}"
+  delivery_id: {header: Framer-Webhook-Submission-Id}
+  deduplicate: {by: delivery_id}
+  setup: |
+    In Framer, select the form on the canvas. In the right sidebar, choose **Add…** next to **Send To** and select **Webhook**.
+
+    - Set the webhook URL to {{delivery_url:form_submissions_webhook}}. Framer asks for a URL that starts with `https://`.
+    - Set the webhook's secret to this connection's signing key. Framer treats the secret as optional, but Filament rejects a submission that is not signed with it.
+
+    A submission does not say which form sent it. Use one connection for each form you want to keep apart.
+
+resources:
+  # One row per submission. A form's inputs are its own, so they stay JSON,
+  # keyed by input name. The submission ID arrives only in a header.
+  - name: form_submissions_webhook
+    mode: webhook
+    primary_key: [submission_id]
+    fields:
+      submission_id: {delivery: provider_id, type: string}
+      received_at: {delivery: received_at, type: timestamptz}
+      raw: {path: $, type: json, mode: remainder}

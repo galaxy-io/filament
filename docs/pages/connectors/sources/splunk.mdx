@@ -16,7 +16,25 @@ The connector is in preview and has not yet been tested against a live
 deployment. Splunk does not version this API, so the connector is registered
 as `unversioned`.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Splunk** and select **Connect**. Fill in the settings below and create the connection.
+
+    <img className="shot" src="/images/screenshots/form-source-splunk.png" alt="The Splunk source connection form" />
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-splunk --source-connector splunk
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -40,10 +58,15 @@ the way the Splunk web UI does.
 
 ## Resources
 
+
+<div className="gx-table-fit">
+
 | Resource | Endpoint | Parent |
 |---|---|---|
 | `events` | `POST /services/search/jobs` | |
 | `current_user` | `GET /services/authentication/current-context` | |
+
+</div>
 
 `events` has one row per result of the search. `_time`, `_raw`, `host`,
 `source`, `sourcetype`, and `index` have their own columns. `_cd` is Splunk's
@@ -61,6 +84,7 @@ capability to read it.
 
 ## Modes
 
+
 `current_user` supports full reads. `events` supports full and incremental reads. The cursor is `_time` and the
 checkpoint key is `_time`. Each incremental run sends the saved watermark as
 `earliest_time` in the job request. The first run sends none, so it searches
@@ -72,20 +96,18 @@ again. Use **upsert** on the primary key `_cd`, `_time` to keep one row per
 event. Events indexed late with an older `_time` fall behind the watermark and
 need a full read. Incremental reads do not propagate deletions.
 
-## Behavior
+## Go deeper
 
-- **Auth.** Every request sends `Authorization: Splunk <token>` to `host`.
-  The connection test reads `/services/authentication/current-context` and
-  starts no search job.
-- **Search jobs.** A run creates one search job, polls
-  `GET /services/search/jobs/{sid}` every five seconds until its dispatch state
-  is `DONE`, then downloads every result from
-  `GET /services/search/v2/jobs/{sid}/results` in one response. A job that
-  reaches `FAILED` fails the run. A job still running after ten minutes times
-  out.
-- **Result limits.** Splunk caps how many results a job keeps and how long it
-  keeps them through its own `limits.conf` settings and the user's role. Narrow
-  the query or shorten the interval between runs for large indexes.
-- **Errors.** A response that carries a `messages` entry fails the read with
-  Splunk's message text.
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | Every request sends `Authorization: Splunk <token>` to `host`. The connection test reads `/services/authentication/current-context` and starts no search job. |
+| **Search jobs** | A run creates one search job, polls `GET /services/search/jobs/{sid}` every five seconds until its dispatch state is `DONE`, then downloads every result from `GET /services/search/v2/jobs/{sid}/results` in one response. A job that reaches `FAILED` fails the run. A job still running after ten minutes times out. |
+| **Result limits** | Splunk caps how many results a job keeps and how long it keeps them through its own `limits.conf` settings and the user's role. Narrow the query or shorten the interval between runs for large indexes. |
+| **Errors** | A response that carries a `messages` entry fails the read with Splunk's message text. |
 - The `raw` column keeps any fields that are not mapped to their own columns.
+
+</Accordion>
+</AccordionGroup>

@@ -76,26 +76,29 @@ const PipelineCanvasRoutesRowEdge: FC<PipelineCanvasRoutesRowEdgeProps> = ({
         groupIndex={route.groupIndex}
         isSelected={isSelected}
         isRunning={isRunning}
+        isChanged={!!route.schemaStatus}
       />
       <EdgeHitArea
         data-edge-hit
         role="button"
         tabIndex={0}
-        aria-label="Select route"
+        aria-label={route.isDiscovered ? "Review new table" : "Select route"}
         onClick={handleClick}
         onKeyDown={getPipelineCanvasRoutesActivateHandler(onSelect)}
       />
-      <PipelineCanvasRoutesRowControls route={route}>
-        {route.transformStepCount > 0 && (
-          <Chip
-            label={getPipelineCanvasRouteTransformLabel(route.transformStepCount)}
-            icon={FunctionIcon}
-            color="blue"
-            size={ChipSize.SMALL}
-            isPill
-          />
-        )}
-      </PipelineCanvasRoutesRowControls>
+      {!route.isDiscovered && (
+        <PipelineCanvasRoutesRowControls route={route}>
+          {route.transformStepCount > 0 && (
+            <Chip
+              label={getPipelineCanvasRouteTransformLabel(route.transformStepCount)}
+              icon={FunctionIcon}
+              color="blue"
+              size={ChipSize.SMALL}
+              isPill
+            />
+          )}
+        </PipelineCanvasRoutesRowControls>
+      )}
     </EdgeArea>
   );
 };

@@ -1,0 +1,93 @@
+---
+title: "Filament frequently asked questions"
+sidebarTitle: "FAQ"
+description: "Short answers to common questions about Filament, covering setup, change data capture, deletes, primary keys and each major destination."
+---
+
+Short answers to the questions people ask most. For error messages, see [Troubleshooting](/pages/how-to/troubleshooting).
+
+## Getting started
+
+<AccordionGroup>
+  <Accordion title="Do I need Docker or a database to try Filament?">
+    No. The local context runs Filament in process with SQLite and an in-process event bus. You need a datastore and an event bus only when you deploy Filament as a shared service.
+  </Accordion>
+  <Accordion title="Can I run change data capture on the local CLI?">
+    No. CDC pipelines need the PostgreSQL datastore, so they run on a deployed Filament server. Full and incremental pipelines run locally.
+  </Accordion>
+  <Accordion title="Is Filament free?">
+    Yes. Filament is open source under the Apache 2.0 license. The engine and every connector are on [GitHub](https://github.com/galaxy-io/filament).
+  </Accordion>
+  <Accordion title="Where does the local CLI keep its state?">
+    In `filament.db` next to `filament.yaml`. `filament status` prints both paths.
+  </Accordion>
+</AccordionGroup>
+
+## PostgreSQL and Snowflake
+
+<AccordionGroup>
+  <Accordion title="Does Filament replicate deletes from PostgreSQL to Snowflake?">
+    Yes. CDC captures deletes from the WAL, and `merge` removes those rows in Snowflake.
+  </Accordion>
+  <Accordion title="Is the replication continuous?">
+    Each run catches up to the WAL position at the moment it starts and then stops. Scheduling runs every few minutes gives near-continuous replication without a warehouse that stays running.
+  </Accordion>
+  <Accordion title="Can I replicate tables without a primary key?">
+    Not with CDC. Copy keyless tables with a separate full replace pipeline.
+  </Accordion>
+  <Accordion title="Does Filament need superuser access to PostgreSQL?">
+    No. It needs a role with `REPLICATION` and `SELECT` on the tables, plus a publication created by a table owner.
+  </Accordion>
+</AccordionGroup>
+
+## BigQuery
+
+<AccordionGroup>
+  <Accordion title="Does Filament use the BigQuery Storage Write API?">
+    Yes. Rows stream as Arrow over gRPC into staging tables, then a query publishes each table at commit.
+  </Accordion>
+  <Accordion title="Does it replicate deletes?">
+    Yes, with CDC and `merge`. Incremental pipelines cannot see hard deletes.
+  </Accordion>
+  <Accordion title="Does Filament add primary key constraints in BigQuery?">
+    No. Filament uses the primary key columns for `MERGE` conditions without adding BigQuery key constraints.
+  </Accordion>
+  <Accordion title="Where do staging tables go?">
+    Each table gets an isolated staging table with a seven-day expiration, normally deleted as soon as the run publishes.
+  </Accordion>
+</AccordionGroup>
+
+## ClickHouse
+
+<AccordionGroup>
+  <Accordion title="Can Filament stream PostgreSQL changes to ClickHouse with CDC?">
+    Not yet. The ClickHouse sink supports full replace, full append, full upsert, and incremental upsert. For change data capture with deletes, replicate to a sink that supports `cdc_merge`, such as PostgreSQL, Snowflake, or BigQuery.
+  </Accordion>
+  <Accordion title="How fast is it?">
+    In this guide's test, 1.1M rows from PostgreSQL 16 loaded into ClickHouse 25.8 in about 5 seconds on one machine. For a controlled comparison with other tools, see [Benchmarking](/pages/benchmarks/overview).
+  </Accordion>
+  <Accordion title="Does it work with ClickHouse Cloud?">
+    Yes. ClickHouse Cloud uses the secure native port `9440` with TLS, which are the sink's defaults.
+  </Accordion>
+</AccordionGroup>
+
+## MySQL
+
+<AccordionGroup>
+  <Accordion title="Does Filament support MariaDB?">
+    The MySQL source accepts `mariadb://` URLs, but it is documented and tested for MySQL 8.0 and later.
+  </Accordion>
+  <Accordion title="Does Filament need GTIDs?">
+    No. With GTIDs off, Filament tracks binlog file and position.
+  </Accordion>
+  <Accordion title="Does the snapshot lock my tables?">
+    Only briefly. Filament takes read locks in a side session for the instant between capturing the binlog position and opening the snapshot.
+  </Accordion>
+  <Accordion title="Does it work with Amazon RDS and Aurora MySQL?">
+    It uses standard binlog replication, so it works where binlogs are enabled and retained. Set retention with `mysql.rds_set_configuration`.
+  </Accordion>
+</AccordionGroup>
+
+## Still have a question?
+
+Ask in the [community Slack](https://join.slack.com/t/galaxy-io-community/shared_invite/zt-45qln0zg5-9CTvKVXugvh3sEhpD6KzJQ) or open an issue on [GitHub](https://github.com/galaxy-io/filament/issues).

@@ -1,6 +1,7 @@
 package pagination
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -61,5 +62,33 @@ func TestOffsetContinuationAcrossShortPages(t *testing.T) {
 			}
 			state = next
 		}
+	}
+}
+
+func TestOffsetFollowsServerPosition(t *testing.T) {
+	p, err := newOffset(manifest.PaginationSpec{OffsetParam: "start", LimitParam: "size", PageSize: 50, Start: 1, OffsetInjectInto: "body", NextOffsetPath: "meta.next"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := p.Apply(nil, p.Initial())
+	if err != nil || first["start"] != 1 {
+		t.Fatalf("initial: %v, %v", first, err)
+	}
+	body := func(next any) map[string]any { return map[string]any{"meta": map[string]any{"next": next}} }
+	state, err := p.Next(nil, body(json.Number("12")), 3)
+	if err != nil || state.Done || state.Offset != 12 {
+		t.Fatalf("short page: %+v, %v", state, err)
+	}
+	request, err := p.Apply(nil, state)
+	if err != nil || request["start"] != 12 || request["size"] != 50 {
+		t.Fatalf("continuation: %v, %v", request, err)
+	}
+	for _, invalid := range []map[string]any{nil, {"meta": map[string]any{}}, body(0), body(9), body(12), body(12.5), body(true), body(json.Number("9223372036854775808"))} {
+		if _, err := p.Next(nil, invalid, 50); err == nil {
+			t.Errorf("accepted invalid offset in %v", invalid)
+		}
+	}
+	if end, err := p.Next(nil, body(nil), 50); err != nil || !end.Done {
+		t.Fatalf("full final page: %+v, %v", end, err)
 	}
 }

@@ -24,6 +24,8 @@ import PipelineName from "@/components/pipelines/PipelineName";
 import PipelineScheduleIndicator from "@/components/pipelines/PipelineScheduleIndicator";
 import PipelineRunStatus from "@/components/runs/PipelineRunStatus";
 
+import PipelineContinuityDialog from "@/pages/pipelines/components/run/PipelineContinuityDialog";
+import PipelineSchemaChip from "@/pages/pipelines/components/schema/PipelineSchemaChip";
 import PipelinesTableColumnFlow from "@/pages/pipelines/components/table/columns/PipelinesTableColumnFlow";
 import PipelinesTableColumnRecentRuns from "@/pages/pipelines/components/table/columns/PipelinesTableColumnRecentRuns";
 import {
@@ -68,6 +70,7 @@ const PIPELINES_TABLE_COLUMNS: TableColumn<Pipeline>[] = [
       <Flex alignItems={AlignItems.CENTER} gap={8} minWidth={0}>
         <PipelineName pipelineId={row.id} pipeline={row} />
         <PipelineScheduleIndicator pipelineId={row.id} pipeline={row} />
+        <PipelineSchemaChip pipeline={row} />
       </Flex>
     ),
   },
@@ -85,7 +88,7 @@ const PIPELINES_TABLE_COLUMNS: TableColumn<Pipeline>[] = [
     canSort: false,
     cell: ({ row }) => (
       <Text size={TextSize.BODY_SM} lineClamp={1}>
-        {row.lastRun ? formatRelativeTime(row.lastRun.requestedAt) : EMPTY_VALUE}
+        {formatRelativeTime(row.lastRun?.requestedAt)}
       </Text>
     ),
   },
@@ -99,6 +102,7 @@ const PIPELINES_TABLE_COLUMNS: TableColumn<Pipeline>[] = [
         <PipelineRunStatus
           status={row.lastRun.status}
           failedResources={row.lastRun.failedResources}
+          pendingResources={row.lastRun.pendingResources}
           error={row.lastRun.error}
           executionStatus={row.lastRun.executionStatus}
         />
@@ -128,7 +132,7 @@ const PIPELINES_TABLE_COLUMNS: TableColumn<Pipeline>[] = [
     canSort: false,
     cell: ({ row }) => (
       <Text size={TextSize.BODY_SM} family={FontFamily.MONO}>
-        {row.lastRun ? formatNumber(row.lastRun.records) : EMPTY_VALUE}
+        {formatNumber(row.lastRun?.records)}
       </Text>
     ),
   },
@@ -155,7 +159,7 @@ const PipelinesTable: FC<PipelinesTableProps> = ({
   const { toast } = useToast();
   const { copy } = useClipboard();
 
-  const { startRun } = usePipelineRun();
+  const { startRun, needsNewStream, startNewStream, cancelNewStream } = usePipelineRun();
   const { mutateAsync: updateSchedule } = useUpdatePipelineScheduleMutation();
 
   const [columnLayout, setColumnLayout] = useLocalStorage<TableColumnLayout>(
@@ -251,6 +255,11 @@ const PipelinesTable: FC<PipelinesTableProps> = ({
         columnLayout={columnLayout}
         onColumnLayoutChange={setColumnLayout}
         ariaLabel="Pipelines"
+      />
+      <PipelineContinuityDialog
+        isOpen={needsNewStream}
+        onConfirm={startNewStream}
+        onClose={cancelNewStream}
       />
     </Flex>
   );

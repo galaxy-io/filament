@@ -102,24 +102,15 @@ const CreatePipelineModalConnectionsPane: FC<CreatePipelineModalConnectionsPaneP
     if (error) {
       return (
         <CreatePipelineModalConnectionsState
-          message="Failed to load connections"
-          error={error}
           connectorKind={kind}
+          error={error}
+          isFiltered={false}
         />
       );
     }
 
     if (!kindConnections.length) {
-      return (
-        <CreatePipelineModalConnectionsState
-          message={
-            state.q
-              ? "No connections match your search"
-              : `No ${CONNECTOR_KIND_TO_PLURAL_NOUN_MAP[kind]} found`
-          }
-          connectorKind={kind}
-        />
-      );
+      return <CreatePipelineModalConnectionsState connectorKind={kind} isFiltered={!!state.q} />;
     }
 
     return (

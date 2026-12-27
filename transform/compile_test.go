@@ -70,11 +70,32 @@ func TestRenameEntriesAreIndependent(t *testing.T) {
 			}
 			want := schema.Clone()
 			for i, name := range tt.want {
+				if got := plan.OutputColumn(schema.Fields[i].Name); got != name {
+					t.Errorf("output for %q = %q, want %q", schema.Fields[i].Name, got, name)
+				}
 				want.Fields[i].Name = name
 			}
 			if got := plan.Schema(); !slices.Equal(got.Fields, want.Fields) {
 				t.Fatalf("fields = %+v, want %+v", got.Fields, want.Fields)
 			}
 		})
+	}
+}
+
+func TestOutputColumnDoesNotReviveDroppedSource(t *testing.T) {
+	schema := rowmodel.Schema{Resource: "items", Fields: []rowmodel.Field{
+		{Name: "amount", Logical: rowmodel.LogicalString},
+		{Name: "replacement", Logical: rowmodel.LogicalString},
+	}}
+	def := &Definition{Version: 1, Resources: map[string]Resource{"items": {Steps: []Step{
+		{Drop: []string{"amount"}},
+		{Rename: map[string]string{"replacement": "amount"}},
+	}}}}
+	plan, err := Compile(def, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.OutputColumn("amount") != "" || plan.OutputColumn("replacement") != "amount" {
+		t.Fatalf("unexpected source mapping: %v", plan.outputs)
 	}
 }

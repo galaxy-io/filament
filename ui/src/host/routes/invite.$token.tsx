@@ -1,12 +1,10 @@
-import { createFileRoute, redirect } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 
-import InvitePage from "@/host/pages/auth/InvitePage";
+import InvitePage from "@galaxy-io/identity-ui/pages/InvitePage";
+
+import { identity } from "@/host/identity/routes";
 
 export const Route = createFileRoute("/invite/$token")({
-  beforeLoad: ({ context }) => {
-    if (!context.authConfig.issuer) {
-      throw redirect({ to: "/" });
-    }
-  },
+  ...identity.inviteRouteOptions,
   component: InvitePage,
 });

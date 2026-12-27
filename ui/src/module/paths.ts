@@ -14,8 +14,6 @@ export enum FilamentPath {
   PIPELINE_SETTINGS = "./pipelines/$id/settings",
   SOURCES = "./sources",
   SINKS = "./sinks",
-  SETTINGS_TEAM = "./settings/team",
-  SETTINGS_SERVICE_ACCOUNTS = "./settings/service-accounts",
 }
 
 export const createFilamentHref = (path: FilamentPath, params: Record<string, string> = {}) =>

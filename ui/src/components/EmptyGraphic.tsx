@@ -1,19 +1,23 @@
 import type { FC, PropsWithChildren } from "react";
 
-import Flex, { AlignItems, JustifyContent } from "@galaxy-io/dls/layout/Flex";
+import { styled } from "@linaria/react";
+
+import EmptyGraphicVeil, { EmptyGraphicVeilFade } from "@/components/EmptyGraphicVeil";
 
 const EMPTY_GRAPHIC_WIDTH = 560;
 const EMPTY_GRAPHIC_HEIGHT = 200;
 
+const EmptyGraphicFrame = styled(EmptyGraphicVeil)`
+  width: ${EMPTY_GRAPHIC_WIDTH}px;
+  height: ${EMPTY_GRAPHIC_HEIGHT}px;
+
+  overflow: hidden;
+`;
+
 const EmptyGraphic: FC<PropsWithChildren> = ({ children }) => (
-  <Flex
-    width={EMPTY_GRAPHIC_WIDTH}
-    height={EMPTY_GRAPHIC_HEIGHT}
-    alignItems={AlignItems.CENTER}
-    justifyContent={JustifyContent.CENTER}
-  >
+  <EmptyGraphicFrame fade={EmptyGraphicVeilFade.BOTTOM} aria-hidden>
     {children}
-  </Flex>
+  </EmptyGraphicFrame>
 );
 
 export default EmptyGraphic;

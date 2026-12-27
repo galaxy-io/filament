@@ -20,4 +20,6 @@ export interface IngestionV1EdgeValidation {
     effectiveWriteMode?: Filament.IngestionV1WriteMode | undefined;
     effectiveExecutionMode?: Filament.IngestionV1ExecutionMode | undefined;
     supportedExecutionModes?: Filament.IngestionV1ExecutionMode[] | undefined;
+    schemaPreview?: string[] | undefined;
+    schemaPreviewError?: string | undefined;
 }

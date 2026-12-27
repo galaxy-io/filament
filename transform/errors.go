@@ -12,7 +12,8 @@ var ErrInvalid = errors.New("transform: invalid definition")
 // Errors collects every problem a compile pass finds, so an author sees all
 // of them at once rather than one per attempt.
 type Errors struct {
-	Issues []Issue
+	Issues         []Issue
+	missingColumns int
 }
 
 // Issue is one problem and the path in the definition where it sits.
@@ -40,6 +41,17 @@ func (e *Errors) Unwrap() error { return ErrInvalid }
 // addf records one issue at path.
 func (e *Errors) addf(path, format string, args ...any) {
 	e.Issues = append(e.Issues, Issue{Path: path, Message: fmt.Sprintf(format, args...)})
+}
+
+// OnlyMissingColumns reports whether the first message batch could supply
+// every missing input. Other validation errors must still block a save.
+func (e *Errors) OnlyMissingColumns() bool {
+	return e.missingColumns > 0 && e.missingColumns == len(e.Issues)
+}
+
+func (e *Errors) missingColumnf(path, format string, args ...any) {
+	e.missingColumns++
+	e.addf(path, format, args...)
 }
 
 // argError is a check failure that one argument of a call is responsible

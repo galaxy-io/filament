@@ -1,0 +1,129 @@
+resources:
+  # https://developer.azuga.com/reference/view-all-assets
+  - name: assets
+    method: POST
+    path: /azuga-ws-oauth/v3/assets.json
+    body: {encoding: json, template: {}}
+    response:
+      strict_records: true
+      records: $.data
+      pagination: {offset: {offset: query.offset, limit: query.limit, page_size: 50}}
+    primary_key: [id]
+    fields:
+      id: {path: id, type: string}
+      name: {path: name, type: string, nullable: true}
+      assetno: {path: assetno, type: string, nullable: true}
+      group_id: {path: groupId, type: string, nullable: true}
+      device_id: {path: deviceId, type: string, nullable: true}
+      make: {path: make, type: string, nullable: true}
+      model: {path: model, type: string, nullable: true}
+      year: {path: year, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # https://developer.azuga.com/reference/view-all-devices-1
+  - name: devices
+    method: POST
+    path: /azuga-ws-oauth/v3/devices/get
+    body: {encoding: json, template: {}}
+    response:
+      strict_records: true
+      records: $.data
+      pagination: {offset: {offset: query.offset, limit: query.limit, page_size: 50}}
+    primary_key: [device_id]
+    fields:
+      device_id: {path: deviceId, type: string}
+      serial_num: {path: serialNum, type: string, nullable: true}
+      product_code: {path: productCode, type: string, nullable: true}
+      firmware_version: {path: firmwareVersion, type: string, nullable: true}
+      trackee_id: {path: trackeeId, type: string, nullable: true}
+      group_id: {path: groupId, type: string, nullable: true}
+      last_contact_date: {path: lastContactDate, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # https://developer.azuga.com/reference/view-all-beacons
+  - name: beacons
+    method: POST
+    path: /azuga-ws-oauth/v3/beacons
+    body: {encoding: json, template: {}}
+    response:
+      strict_records: true
+      records: $.data
+      pagination: {offset: {offset: query.offset, limit: query.limit, page_size: 50}}
+    primary_key: [beacon_id]
+    fields:
+      beacon_id: {path: beaconId, type: string}
+      mac_address: {path: macAddress, type: string, nullable: true}
+      serial_number: {path: serialNumber, type: string, nullable: true}
+      user_id: {path: userId, type: string, nullable: true}
+      last_connected_at: {path: lastConnectedAt, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # https://developer.azuga.com/reference/view-all-tablets
+  - name: tablets
+    method: POST
+    path: /azuga-ws-oauth/v3/tablets/get.json
+    body: {encoding: json, template: {}}
+    response:
+      strict_records: true
+      records: $.data
+      pagination: {offset: {offset: query.offset, limit: query.limit, page_size: 50}}
+    primary_key: [tablet_id]
+    fields:
+      tablet_id: {path: tabletId, type: string}
+      tablet_serial_number: {path: tabletSerialNumber, type: string, nullable: true}
+      model: {path: model, type: string, nullable: true}
+      product_code: {path: productCode, type: string, nullable: true}
+      device_id: {path: deviceId, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # https://developer.azuga.com/reference/view-all-safetycams
+  - name: safetycams
+    method: POST
+    path: /azuga-ws-oauth/v3/dashcam/get.json
+    body: {encoding: json, template: {}}
+    response:
+      strict_records: true
+      records: $.data
+      pagination: {offset: {offset: query.offset, limit: query.limit, page_size: 50}}
+    primary_key: [dashcam_id]
+    fields:
+      dashcam_id: {path: dashcamId, type: string}
+      serial_number: {path: serialNum, type: string, nullable: true}
+      vehicle_id: {path: vehicleId, type: string, nullable: true}
+      vehicle_name: {path: vehicleName, type: string, nullable: true}
+      camera_type: {path: cameraType, type: string, nullable: true}
+      date_added: {path: dateAdded, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # https://developer.azuga.com/reference/view-all-sensors
+  - name: temperature_sensors
+    path: /azuga-ws-oauth/v3/sensors/temperature.json
+    response:
+      strict_records: true
+      records: $.data
+      pagination: {offset: {offset: query.offset, limit: query.limit, page_size: 50}}
+    primary_key: [asset_sensor_id]
+    fields:
+      asset_sensor_id: {path: assetSensorId, type: string}
+      sensor_id: {path: sensorId, type: string, nullable: true}
+      sensor_name: {path: sensorName, type: string, nullable: true}
+      sensor_serial_num: {path: sensorSerialNum, type: string, nullable: true}
+      sensor_type_name: {path: sensorTypeName, type: string, nullable: true}
+      trackee_id: {path: trackeeId, type: string, nullable: true}
+      device_id: {path: deviceId, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # https://developer.azuga.com/reference/view-all-extensions
+  - name: extensions
+    method: POST
+    path: /azuga-ws-oauth/v3/asset/extension/list.json
+    query: {limit: "999999"}
+    body: {encoding: json, template: {}}
+    response:
+      strict_records: true
+      records: $.response.data
+      error: {path: response.error, when_present: true}
+    primary_key: [extension_id]
+    fields:
+      extension_id: {path: extensionId, type: string}
+      extension_name: {path: extensionName, type: string, nullable: true}
+      asset_id: {path: assetId, type: string, nullable: true}
+      asset_name: {path: assetName, type: string, nullable: true}
+      make: {path: make, type: string, nullable: true}
+      model: {path: model, type: string, nullable: true}
+      year: {path: year, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}

@@ -1,10 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import TeamPage from "@/pages/settings/TeamPage";
+import TeamPage from "@galaxy-io/identity-ui/pages/TeamPage";
 
-import { teamSearchSchema } from "@/module/schemas";
+import { identity } from "@/host/identity/routes";
 
 export const Route = createFileRoute("/_app/_filament/settings/team")({
-  validateSearch: teamSearchSchema,
+  ...identity.teamRouteOptions,
   component: TeamPage,
 });

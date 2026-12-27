@@ -37,20 +37,20 @@ func (q *Queries) AdvanceStreamEpoch(ctx context.Context, arg AdvanceStreamEpoch
 
 const createStreamEpoch = `-- name: CreateStreamEpoch :one
 WITH inserted AS (
- INSERT INTO stream_epochs(stream_id,tenant_id,epoch,attempt_token,certificate,positions)
- VALUES($1,$2,$3,$4,$5,$6)
- RETURNING stream_id, tenant_id, epoch, attempt_token, certificate, positions, committed_at
+ INSERT INTO stream_epochs(stream_id,tenant_id,epoch,attempt_token,certificate,positions,evidence)
+ VALUES($1,$2,$3,$4,$5,$6,$7)
+ RETURNING stream_id, tenant_id, epoch, attempt_token, certificate, positions, committed_at, evidence
 ), progress AS (
  UPDATE runs SET
-  records=runs.records+$7::bigint,
-  bytes=runs.bytes+$8::bigint,
+  records=runs.records+$8::bigint,
+  bytes=runs.bytes+$9::bigint,
   last_committed_at=inserted.committed_at,
   updated_at=inserted.committed_at
  FROM inserted
- WHERE runs.tenant_id=inserted.tenant_id AND runs.id=$9::uuid
+ WHERE runs.tenant_id=inserted.tenant_id AND runs.id=$10::uuid
  RETURNING runs.id
 )
-SELECT inserted.stream_id, inserted.tenant_id, inserted.epoch, inserted.attempt_token, inserted.certificate, inserted.positions, inserted.committed_at FROM inserted CROSS JOIN progress
+SELECT inserted.stream_id, inserted.tenant_id, inserted.epoch, inserted.attempt_token, inserted.certificate, inserted.positions, inserted.committed_at, inserted.evidence FROM inserted CROSS JOIN progress
 `
 
 type CreateStreamEpochParams struct {
@@ -60,6 +60,7 @@ type CreateStreamEpochParams struct {
 	AttemptToken int64
 	Certificate  []byte
 	Positions    []byte
+	Evidence     []byte
 	Records      int64
 	Bytes        int64
 	RunID        string
@@ -73,6 +74,7 @@ type CreateStreamEpochRow struct {
 	Certificate  []byte
 	Positions    []byte
 	CommittedAt  pgtype.Timestamptz
+	Evidence     []byte
 }
 
 func (q *Queries) CreateStreamEpoch(ctx context.Context, arg CreateStreamEpochParams) (*CreateStreamEpochRow, error) {
@@ -83,6 +85,7 @@ func (q *Queries) CreateStreamEpoch(ctx context.Context, arg CreateStreamEpochPa
 		arg.AttemptToken,
 		arg.Certificate,
 		arg.Positions,
+		arg.Evidence,
 		arg.Records,
 		arg.Bytes,
 		arg.RunID,
@@ -96,12 +99,13 @@ func (q *Queries) CreateStreamEpoch(ctx context.Context, arg CreateStreamEpochPa
 		&i.Certificate,
 		&i.Positions,
 		&i.CommittedAt,
+		&i.Evidence,
 	)
 	return &i, err
 }
 
 const getStreamEpoch = `-- name: GetStreamEpoch :one
-SELECT stream_id, tenant_id, epoch, attempt_token, certificate, positions, committed_at FROM stream_epochs WHERE stream_id = $1 AND tenant_id = $2 AND epoch = $3
+SELECT stream_id, tenant_id, epoch, attempt_token, certificate, positions, committed_at, evidence FROM stream_epochs WHERE stream_id = $1 AND tenant_id = $2 AND epoch = $3
 `
 
 type GetStreamEpochParams struct {
@@ -121,6 +125,7 @@ func (q *Queries) GetStreamEpoch(ctx context.Context, arg GetStreamEpochParams) 
 		&i.Certificate,
 		&i.Positions,
 		&i.CommittedAt,
+		&i.Evidence,
 	)
 	return &i, err
 }

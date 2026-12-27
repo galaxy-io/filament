@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"math"
 	"math/big"
 	"strconv"
 	"strings"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/connectors/http/internal/timestamps"
+	"github.com/galaxy-io/filament/connectors/http/manifest"
 	"github.com/galaxy-io/filament/internal/arrowtext"
 	"github.com/galaxy-io/filament/rowmodel"
 )
@@ -24,7 +24,7 @@ import (
 type valueParser func(w arrowbatch.RowWriter, raw json.RawMessage) error
 
 // typeFor picks a field's parser from its logical type.
-func typeFor(f rowmodel.Field, rounding string) valueParser {
+func typeFor(f rowmodel.Field, opts manifest.FieldSpec) valueParser {
 	switch f.Logical {
 	case rowmodel.LogicalBool:
 		return parseBool
@@ -40,7 +40,7 @@ func typeFor(f rowmodel.Field, rounding string) valueParser {
 		return parseFloat(64, func(w arrowbatch.RowWriter, v float64) { w.Float64(v) })
 	case rowmodel.LogicalDecimal:
 		if f.Precision > 0 {
-			return parseFixedDecimal(f.Precision, f.Scale, rounding)
+			return parseFixedDecimal(f.Precision, f.Scale, opts.Rounding)
 		}
 		return parseNumberText
 	case rowmodel.LogicalJSON:
@@ -50,7 +50,7 @@ func typeFor(f rowmodel.Field, rounding string) valueParser {
 	case rowmodel.LogicalTime:
 		return parseTime
 	case rowmodel.LogicalTimestamp, rowmodel.LogicalTimestampTZ:
-		return parseTimestamp
+		return parseTimestamp(opts.Unit)
 	default: // string, uuid, unknown
 		return parseString
 	}
@@ -324,33 +324,20 @@ func parseTime(w arrowbatch.RowWriter, raw json.RawMessage) error {
 	return nil
 }
 
-// parseTimestamp reads an ISO 8601 / RFC 3339 instant (or a Unix epoch number,
-// seconds or milliseconds, integer or fractional) as microseconds since the
-// epoch, UTC.
-func parseTimestamp(w arrowbatch.RowWriter, raw json.RawMessage) error {
-	if len(raw) > 0 && raw[0] != '"' {
-		f, err := strconv.ParseFloat(string(raw), 64)
+// Projection stringifies scalars, so a numeric epoch can arrive quoted.
+func parseTimestamp(unit string) valueParser {
+	return func(w arrowbatch.RowWriter, raw json.RawMessage) error {
+		s, err := unquoted(raw)
 		if err != nil {
-			return fmt.Errorf("%s is not a timestamp", raw)
+			return err
 		}
-		if f > 1e12 { // milliseconds
-			f *= 1000
-		} else {
-			f *= 1_000_000
+		t, err := timestamps.ParseValue(s, unit)
+		if err != nil {
+			return err
 		}
-		w.Timestamp(int64(math.Round(f)))
+		w.Timestamp(t.UnixMicro())
 		return nil
 	}
-	s, err := unquoted(raw)
-	if err != nil {
-		return err
-	}
-	t, err := timestamps.Parse(s)
-	if err != nil {
-		return err
-	}
-	w.Timestamp(t.UnixMicro())
-	return nil
 }
 
 // parseFixedDecimal keeps strict conversion by default and rounds only when declared.

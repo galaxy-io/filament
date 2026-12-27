@@ -23,6 +23,9 @@ type Receiver interface {
 // RowWriter appends one schema-ordered row at a time.
 type RowWriter interface {
 	Null()
+	// NullBecause appends a null for a value the source cannot represent.
+	// Use a stable rule identifier, never the value itself.
+	NullBecause(rule string)
 	Bool(bool)
 	Int16(int16)
 	Int32(int32)

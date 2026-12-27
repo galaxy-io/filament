@@ -11,21 +11,39 @@ The Google Cloud Storage sink writes each resource as one NDJSON,
 JSON, or Parquet object per finite write. It uses the same versioned layout and
 success-manifest contract as the S3 sink.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New sink**, find **Google Cloud Storage** and select **Connect**. Fill in the settings below and create the connection.
+
+    <img className="shot" src="/images/screenshots/form-sink-gcs.png" alt="The Google Cloud Storage sink connection form" />
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament sink create my-gcs --sink-connector gcs
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--sink-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 | --- | --- | --- | --- |
-| `bucket` | Connection | — | Required. Destination GCS bucket. |
+| `bucket` | Connection | | Required. Destination GCS bucket. |
 | `auth_method` | Connection | `application_default_credentials` | Uses the attached service account, GKE Workload Identity, or local ADC |
-| `prefix` | Pipeline | — | Root folder for the pipeline, with surrounding `/` trimmed |
+| `prefix` | Pipeline | | Root folder for the pipeline, with surrounding `/` trimmed |
 | `partition` | Pipeline | `dt={{.Date}}` | Folders between each resource and its files |
 | `file_format` | Pipeline | `ndjson` | `ndjson`, `jsonl`, `json`, or `parquet` |
-| `compression` | Pipeline | per format | `none` or `gzip` for JSON formats; `snappy` for Parquet |
+| `compression` | Pipeline | per format | `none` or `gzip` for JSON formats. `snappy` for Parquet |
 | `chunk_size_mib` | Pipeline | `16` | Resumable-upload chunk size in MiB, from 1 through 1024 |
 | `upload_concurrency` | Pipeline | `4` | Concurrent GCS operations across resources, from 1 through 32 |
 
 Authentication uses Google Application Default Credentials. On GKE, use
-Workload Identity; for local development, run
+Workload Identity. For local development, run
 `gcloud auth application-default login` before starting Filament. The sink
 does not require a project or region setting because a GCS bucket name is
 globally unique and the bucket already owns its location configuration.
@@ -33,12 +51,15 @@ globally unique and the bucket already owns its location configuration.
 `TestConnection` reads bucket metadata. Runs require permission to create
 objects in the configured bucket.
 
-## Object layout
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Object layout">
 
 With prefix `local_pg`, resource `accounts`, and the default partition, a bounded run
 writes the following objects.
 
-```text
+```text Output
 local_pg/accounts/dt=2026-09-10/<run>.0000.parquet
 local_pg/_runs/<run>/_SUCCESS.json
 ```
@@ -51,13 +72,17 @@ objects directly under the resource directory.
 
 Continuous append creates a fresh sink per boundary and uses this layout.
 
-```text
+```text Output
 local_pg/accounts/dt=2026-09-10/<write-id>.0000.parquet
 local_pg/_runs/<run-id>/<write-id>/_SUCCESS.json
 ```
 
 Each boundary has its own objects and manifest. The manifest retains the logical
 run ID. Continuous replace is not supported.
+
+A bounded CDC run that is paused and resumed also uses this layout for each
+resumed part. Everything committed before the first pause stays under the run
+ID, so read every manifest below `_runs/<run-id>/` to list all files of the run.
 
 Object names carry a four-digit file number to match the S3 layout. The GCS
 sink writes one object per resource, so the number is always `0000`.
@@ -67,11 +92,12 @@ its rows, bytes, and a `files` entry with the object's key, `gs://` URI, row
 count, byte count, and CRC32C. Consumers should treat `_SUCCESS.json` as the
 visibility boundary and ignore writes without it.
 
-## Write mechanics and failure behavior
+</Accordion>
+<Accordion title="Write mechanics and failure behavior">
 
 Each resource is streamed through a GCS resumable writer. The client buffers
 one configured chunk per active resource and retries transient chunk failures.
-Objects are finalized during `Commit`; the success manifest is uploaded only
+Objects are finalized during `Commit`. The success manifest is uploaded only
 after all resource writers close successfully.
 
 Parquet combines source batches into row groups of up to 65,536 rows instead
@@ -82,12 +108,21 @@ per active resource and flushes the last group at commit.
 
 `Abort` cancels unfinished resumable writers. If `Commit` fails after some
 resource objects have finalized, those objects can remain without a success
-manifest, matching the S3 sink's resource-level atomicity.
+manifest, matching the S3 sink's resource-level atomicity. A failed resumed
+part of a bounded CDC run names its objects with a new write ID, not the run
+ID, the part of the object name before the file number. To clean it up, find
+the write ID in the run's resource partitions that has no
+`_runs/<run-id>/<write-id>/_SUCCESS.json`, remove only the objects with that
+write ID, and keep every object a manifest of the run lists.
 
 See [Continuous streaming runs](/pages/guides/concepts/streaming) for boundary
 defaults, setup costs, and checkpoint recovery. A replay after publication can
 produce another append object with the same rows under a new write identity.
 
+</Accordion>
+</AccordionGroup>
+
 ## Related guides
+
 
 - [Postgres to GCS replication guide](https://www.getgalaxy.io/articles/postgres-to-gcs-the-complete-replication-guide)

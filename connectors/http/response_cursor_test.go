@@ -1,8 +1,10 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -200,5 +202,92 @@ func TestResponseTokenValidation(t *testing.T) {
 		if _, err := src.PlanIncremental(t.Context(), []string{"items"}, nil, map[string]filament.ResourceCursorConfig{"items": cfg}); err == nil {
 			t.Fatal("accepted row cursor configuration")
 		}
+	}
+}
+
+func TestResponseCursorUpgrade(t *testing.T) {
+	m, err := manifest.Load("manifests/servicetitan/v2/manifest.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	src := &Source{connector: &Connector{manifest: m, creds: map[string]string{"tenant_id": "1"}, logger: slog.New(slog.NewTextHandler(&logs, nil))}}
+	const current = "v1:fc26c5dad84556f052a15e927b709d05782add82170d366baeea9c03256e0352"
+	// Captured from the tagged ServiceTitan jobs manifests with tenant_id=1.
+	for release, hash := range map[string]string{
+		"v0.60.0": "59b3714a493fa4866c7b71bca61cede04fa4b3afa06e42734a20517f89b28177",
+		"v0.62.0": "e2f07836f0c7d8f71e3f590846c0fd7d470a602941e92b352d0d010209f2aa63",
+		"v0.66.0": "ab4099a5ac6718371a54bc2b6c5d83e9b734685d29b91413bdb1b2c766fd753b",
+		"current": current,
+	} {
+		t.Run(release, func(t *testing.T) {
+			logs.Reset()
+			src.connector.creds["tenant_id"] = "1"
+			old := checkpoint.KeysetCheckpoint{
+				Mode: checkpoint.ModeIncremental, Cols: []string{"jobs_export_token"}, Types: []string{"string"},
+				Meta: map[string]string{"response_cursor": hash}, Shards: []checkpoint.KeysetShard{{Key: []string{"opaque-token"}}},
+			}
+			plan := func() checkpoint.KeysetCheckpoint {
+				t.Helper()
+				next, err := src.PlanIncremental(t.Context(), []string{"jobs"}, map[string]filament.Checkpoint{"jobs": old.ToCheckpoint("jobs")}, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				cp, ok := checkpoint.ParseKeyset(next["jobs"])
+				if !ok || len(cp.Shards) != 1 {
+					t.Fatalf("invalid plan: %+v", cp)
+				}
+				return cp
+			}
+			cp := plan()
+			if cp.Meta["response_cursor"] != current || !reflect.DeepEqual(cp.Shards[0].Key, []string{"opaque-token"}) || logs.Len() != 0 {
+				t.Fatalf("expected silent migration, got %+v, logs %s", cp, logs.String())
+			}
+			src.connector.creds["tenant_id"] = "2"
+			if len(plan().Shards[0].Key) != 0 {
+				t.Fatal("reused a different tenant's token")
+			}
+			log := logs.String()
+			if !strings.Contains(log, "level=WARN") || !strings.Contains(log, "resource=jobs") || strings.Contains(log, "opaque-token") {
+				t.Fatalf("unexpected discard warning: %s", log)
+			}
+		})
+	}
+}
+
+func TestResponseCursorIdentityInputs(t *testing.T) {
+	m, err := manifest.Load("manifests/servicetitan/v2/manifest.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := &Source{connector: &Connector{manifest: m, creds: map[string]string{"tenant_id": "1", "client_secret": "before"}}}
+	jobs, ok := src.manifestResource("jobs")
+	if !ok {
+		t.Fatal("missing jobs")
+	}
+	original := src.responseCursorIdentity(jobs)
+	src.connector.creds["client_secret"] = "after"
+	jobs.Fields = nil
+	jobs.After = nil
+	jobs.Pagination.ZeroBasedPages = true
+	if src.responseCursorIdentity(jobs) != original {
+		t.Fatal("rotation or unrelated manifest changes reset the token")
+	}
+	for name, change := range map[string]func(*manifest.Resource){
+		"path":    func(r *manifest.Resource) { r.Path += "/other" },
+		"query":   func(r *manifest.Resource) { r.Query = map[string]string{"includeRecentChanges": "true"} },
+		"cursor":  func(r *manifest.Resource) { r.Pagination.CursorParam = "other" },
+		"more":    func(r *manifest.Resource) { r.Pagination.HasMorePath = "more" },
+		"records": func(r *manifest.Resource) { r.Response.RecordsPath = "items" },
+	} {
+		r := jobs
+		change(&r)
+		if src.responseCursorIdentity(r) == original {
+			t.Errorf("%s change preserved token", name)
+		}
+	}
+	m.Connection.BaseURL = "https://other.example.com"
+	if src.responseCursorIdentity(jobs) == original {
+		t.Fatal("base URL change preserved token")
 	}
 }

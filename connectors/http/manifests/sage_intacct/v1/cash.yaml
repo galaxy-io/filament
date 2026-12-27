@@ -1,0 +1,449 @@
+resources:
+  - name: bank_accounts
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, remainder]
+    body:
+      encoding: json
+      template:
+        object: cash-management/bank-account
+        fields:
+          - key
+          - id
+          - name
+          - currency
+          - accountType
+          - referenceKey
+          - connectionStatus
+          - financialInstitution.key
+        orderBy: [{key: asc}]
+    fields:
+      name: string?
+      currency: string?
+      account_type: {path: accountType, type: string, nullable: true}
+      reference_key: {path: referenceKey, type: string, nullable: true}
+      connection_status: {path: connectionStatus, type: string, nullable: true}
+      financial_institution_key: {path: financialInstitution\.key, type: string, nullable: true}
+  - name: bank_transactions
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, timestamps, remainder]
+    body:
+      encoding: json
+      template:
+        object: cash-management/bank-transaction
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - description
+          - postingDate
+          - txnType
+          - amount
+          - documentNumber
+          - documentType
+          - txnId
+          - reconciliationDate
+          - financialAccount.key
+          - bankFeed.key
+          - customer.key
+          - bankReconciliation.key
+          - creditReconciliation.key
+          - reconciliationInformation.status
+          - reconciliationInformation.amountToMatch
+          - reconciliationInformation.matchingSequence
+        orderBy: [{key: asc}]
+    fields:
+      description: string?
+      posting_date: {path: postingDate, type: date, nullable: true}
+      txn_type: {path: txnType, type: string, nullable: true}
+      amount: decimal?
+      document_number: {path: documentNumber, type: string, nullable: true}
+      document_type: {path: documentType, type: string, nullable: true}
+      txn_id: {path: txnId, type: string, nullable: true}
+      reconciliation_date: {path: reconciliationDate, type: date, nullable: true}
+      financial_account_key: {path: financialAccount\.key, type: string, nullable: true}
+      bank_feed_key: {path: bankFeed\.key, type: string, nullable: true}
+      customer_key: {path: customer\.key, type: string, nullable: true}
+      bank_reconciliation_key: {path: bankReconciliation\.key, type: string, nullable: true}
+      credit_reconciliation_key: {path: creditReconciliation\.key, type: string, nullable: true}
+      reconciliation_information_status: {path: reconciliationInformation\.status, type: string, nullable: true}
+      reconciliation_information_amount_to_match: {path: reconciliationInformation\.amountToMatch, type: decimal, nullable: true}
+      reconciliation_information_matching_sequence: {path: reconciliationInformation\.matchingSequence, type: string, nullable: true}
+  - name: deposits
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, timestamps, remainder]
+    body:
+      encoding: json
+      template:
+        object: cash-management/deposit
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - state
+          - description
+          - baseCurrency
+          - txnCurrency
+          - postingDate
+          - totalEntered
+          - txnTotalEntered
+          - txnDate
+          - depositId
+          - reconciliationState
+          - reversalDate
+          - reversedDate
+          - bankAccount.key
+          - entity.key
+        orderBy: [{key: asc}]
+    fields:
+      state: string?
+      description: string?
+      base_currency: {path: baseCurrency, type: string, nullable: true}
+      txn_currency: {path: txnCurrency, type: string, nullable: true}
+      posting_date: {path: postingDate, type: date, nullable: true}
+      total_entered: {path: totalEntered, type: decimal, nullable: true}
+      txn_total_entered: {path: txnTotalEntered, type: decimal, nullable: true}
+      txn_date: {path: txnDate, type: date, nullable: true}
+      deposit_id: {path: depositId, type: string, nullable: true}
+      reconciliation_state: {path: reconciliationState, type: string, nullable: true}
+      reversal_date: {path: reversalDate, type: date, nullable: true}
+      reversed_date: {path: reversedDate, type: date, nullable: true}
+      bank_account_key: {path: bankAccount\.key, type: string, nullable: true}
+      entity_key: {path: entity\.key, type: string, nullable: true}
+  - name: deposit_lines
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, timestamps, dimensions, currencies, remainder]
+    body:
+      encoding: json
+      template:
+        object: cash-management/deposit-line
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - status
+          - description
+          - amount
+          - txnAmount
+          - baseLocation.key
+          - arAccountLabel.key
+          - glAccount.key
+          - deposit.key
+          - dimensions.location.key
+          - dimensions.department.key
+          - dimensions.class.key
+          - dimensions.project.key
+          - dimensions.customer.key
+          - dimensions.vendor.key
+          - dimensions.employee.key
+          - dimensions.item.key
+          - dimensions.warehouse.key
+          - dimensions.task.key
+          - dimensions.costType.key
+          - dimensions.contract.key
+          - currency.baseCurrency
+          - currency.txnCurrency
+          - currency.exchangeRate.date
+          - currency.exchangeRate.rate
+          - currency.exchangeRate.typeId
+        orderBy: [{key: asc}]
+    fields:
+      status: string?
+      description: string?
+      amount: decimal?
+      txn_amount: {path: txnAmount, type: decimal, nullable: true}
+      base_location_key: {path: baseLocation\.key, type: string, nullable: true}
+      ar_account_label_key: {path: arAccountLabel\.key, type: string, nullable: true}
+      gl_account_key: {path: glAccount\.key, type: string, nullable: true}
+      deposit_key: {path: deposit\.key, type: string, nullable: true}
+      dimension_warehouse_key: {path: dimensions\.warehouse\.key, type: string, nullable: true}
+      dimension_task_key: {path: dimensions\.task\.key, type: string, nullable: true}
+      dimension_cost_type_key: {path: dimensions\.costType\.key, type: string, nullable: true}
+      dimension_contract_key: {path: dimensions\.contract\.key, type: string, nullable: true}
+      exchange_rate_date: {path: currency\.exchangeRate\.date, type: date, nullable: true}
+      exchange_rate: {path: currency\.exchangeRate\.rate, type: decimal, nullable: true}
+      exchange_rate_type_id: {path: currency\.exchangeRate\.typeId, type: string, nullable: true}
+  - name: deposit_details
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, timestamps, remainder]
+    body:
+      encoding: json
+      template:
+        object: cash-management/deposit-detail
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - status
+          - state
+          - currency
+          - totalEntered
+          - txnTotalEntered
+          - paymentMethod
+          - documentNumber
+          - customer.key
+          - deposit.key
+        orderBy: [{key: asc}]
+    fields:
+      status: string?
+      state: string?
+      currency: string?
+      total_entered: {path: totalEntered, type: decimal, nullable: true}
+      txn_total_entered: {path: txnTotalEntered, type: decimal, nullable: true}
+      payment_method: {path: paymentMethod, type: string, nullable: true}
+      document_number: {path: documentNumber, type: string, nullable: true}
+      customer_key: {path: customer\.key, type: string, nullable: true}
+      deposit_key: {path: deposit\.key, type: string, nullable: true}
+  - name: funds_transfers
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, timestamps, remainder]
+    body:
+      encoding: json
+      template:
+        object: cash-management/funds-transfer
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - state
+          - description
+          - referenceNumber
+          - reconciliationState
+          - sendDate
+          - clearingDate
+          - reversedBy.key
+          - reversalOf.key
+          - entity.key
+          - transferFromAccount.bankAccount.key
+          - transferFromAccount.transferAmount
+          - transferToAccount.bankAccount.key
+          - transferToAccount.receivedAmount
+          - transferFromAccount.bankAccount.currency
+          - baseCurrencyConversion.transferFromCurrency.companyBaseCurrency
+          - baseCurrencyConversion.transferFromCurrency.exchangeRateDate
+          - baseCurrencyConversion.transferFromCurrency.exchangeRateTypeId
+          - baseCurrencyConversion.transferFromCurrency.exchangeRate
+          - baseCurrencyConversion.transferFromCurrency.baseCurrencyAmount
+          - transferToAccount.bankAccount.currency
+          - baseCurrencyConversion.transferToCurrency.companyBaseCurrency
+          - baseCurrencyConversion.transferToCurrency.exchangeRateDate
+          - baseCurrencyConversion.transferToCurrency.exchangeRateTypeId
+          - baseCurrencyConversion.transferToCurrency.exchangeRate
+          - baseCurrencyConversion.transferToCurrency.baseCurrencyAmount
+        orderBy: [{key: asc}]
+    fields:
+      state: string?
+      description: string?
+      reference_number: {path: referenceNumber, type: string, nullable: true}
+      reconciliation_state: {path: reconciliationState, type: string, nullable: true}
+      send_date: {path: sendDate, type: date, nullable: true}
+      clearing_date: {path: clearingDate, type: date, nullable: true}
+      reversed_by_key: {path: reversedBy\.key, type: string, nullable: true}
+      reversal_of_key: {path: reversalOf\.key, type: string, nullable: true}
+      entity_key: {path: entity\.key, type: string, nullable: true}
+      transfer_from_account_bank_account_key: {path: transferFromAccount\.bankAccount\.key, type: string, nullable: true}
+      transfer_from_account_transfer_amount: {path: transferFromAccount\.transferAmount, type: decimal, nullable: true}
+      transfer_to_account_bank_account_key: {path: transferToAccount\.bankAccount\.key, type: string, nullable: true}
+      transfer_to_account_received_amount: {path: transferToAccount\.receivedAmount, type: decimal, nullable: true}
+      transfer_from_account_bank_account_currency: {path: transferFromAccount\.bankAccount\.currency, type: string, nullable: true}
+      base_currency_conversion_transfer_from_currency_company_base_currency: {path: baseCurrencyConversion\.transferFromCurrency\.companyBaseCurrency, type: string, nullable: true}
+      base_currency_conversion_transfer_from_currency_exchange_rate_date: {path: baseCurrencyConversion\.transferFromCurrency\.exchangeRateDate, type: date, nullable: true}
+      base_currency_conversion_transfer_from_currency_exchange_rate_type_id: {path: baseCurrencyConversion\.transferFromCurrency\.exchangeRateTypeId, type: string, nullable: true}
+      base_currency_conversion_transfer_from_currency_exchange_rate: {path: baseCurrencyConversion\.transferFromCurrency\.exchangeRate, type: decimal, nullable: true}
+      base_currency_conversion_transfer_from_currency_base_currency_amount: {path: baseCurrencyConversion\.transferFromCurrency\.baseCurrencyAmount, type: decimal, nullable: true}
+      transfer_to_account_bank_account_currency: {path: transferToAccount\.bankAccount\.currency, type: string, nullable: true}
+      base_currency_conversion_transfer_to_currency_company_base_currency: {path: baseCurrencyConversion\.transferToCurrency\.companyBaseCurrency, type: string, nullable: true}
+      base_currency_conversion_transfer_to_currency_exchange_rate_date: {path: baseCurrencyConversion\.transferToCurrency\.exchangeRateDate, type: date, nullable: true}
+      base_currency_conversion_transfer_to_currency_exchange_rate_type_id: {path: baseCurrencyConversion\.transferToCurrency\.exchangeRateTypeId, type: string, nullable: true}
+      base_currency_conversion_transfer_to_currency_exchange_rate: {path: baseCurrencyConversion\.transferToCurrency\.exchangeRate, type: decimal, nullable: true}
+      base_currency_conversion_transfer_to_currency_base_currency_amount: {path: baseCurrencyConversion\.transferToCurrency\.baseCurrencyAmount, type: decimal, nullable: true}
+  - name: funds_transfer_lines
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, timestamps, dimensions, currencies, remainder]
+    body:
+      encoding: json
+      template:
+        # Sage's XML mapping pluralizes this name. The REST list and get
+        # paths and the parent transfer schema all use the singular form.
+        object: cash-management/funds-transfer-line
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - lineNumber
+          - baseAmount
+          - txnAmount
+          - glAccount.key
+          - fundsTransfer.key
+          - dimensions.location.key
+          - dimensions.department.key
+          - dimensions.class.key
+          - dimensions.project.key
+          - dimensions.customer.key
+          - dimensions.vendor.key
+          - dimensions.employee.key
+          - dimensions.item.key
+          - dimensions.warehouse.key
+          - dimensions.task.key
+          - dimensions.costType.key
+          - dimensions.contract.key
+          - currency.baseCurrency
+          - currency.txnCurrency
+          - currency.exchangeRateDate
+          - currency.exchangeRateTypeId
+          - currency.exchangeRate
+        orderBy: [{key: asc}]
+    fields:
+      line_number: {path: lineNumber, type: int64, nullable: true}
+      base_amount: {path: baseAmount, type: decimal, nullable: true}
+      txn_amount: {path: txnAmount, type: decimal, nullable: true}
+      gl_account_key: {path: glAccount\.key, type: string, nullable: true}
+      funds_transfer_key: {path: fundsTransfer\.key, type: string, nullable: true}
+      dimension_warehouse_key: {path: dimensions\.warehouse\.key, type: string, nullable: true}
+      dimension_task_key: {path: dimensions\.task\.key, type: string, nullable: true}
+      dimension_cost_type_key: {path: dimensions\.costType\.key, type: string, nullable: true}
+      dimension_contract_key: {path: dimensions\.contract\.key, type: string, nullable: true}
+      exchange_rate_date: {path: currency\.exchangeRateDate, type: date, nullable: true}
+      exchange_rate_type_id: {path: currency\.exchangeRateTypeId, type: string, nullable: true}
+      exchange_rate: {path: currency\.exchangeRate, type: decimal, nullable: true}
+  - name: credit_card_transactions
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, timestamps, currencies, remainder]
+    body:
+      encoding: json
+      template:
+        object: cash-management/credit-card-txn
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - state
+          - description
+          - referenceNumber
+          - totalDue
+          - totalEntered
+          - txnTotalEntered
+          - txnTotalDue
+          - txnDate
+          - reconciliationState
+          - clearingDate
+          - totalPaid
+          - txnTotalPaid
+          - whenPaid
+          - creditCardAccount.key
+          - reversedBy.key
+          - reversalOf.key
+          - entity.key
+          - currency.baseCurrency
+          - currency.txnCurrency
+          - currency.exchangeRate.date
+          - currency.exchangeRate.rate
+          - currency.exchangeRate.typeId
+        orderBy: [{key: asc}]
+    fields:
+      state: string?
+      description: string?
+      reference_number: {path: referenceNumber, type: string, nullable: true}
+      total_due: {path: totalDue, type: decimal, nullable: true}
+      total_entered: {path: totalEntered, type: decimal, nullable: true}
+      txn_total_entered: {path: txnTotalEntered, type: decimal, nullable: true}
+      txn_total_due: {path: txnTotalDue, type: decimal, nullable: true}
+      txn_date: {path: txnDate, type: date, nullable: true}
+      reconciliation_state: {path: reconciliationState, type: string, nullable: true}
+      clearing_date: {path: clearingDate, type: date, nullable: true}
+      total_paid: {path: totalPaid, type: decimal, nullable: true}
+      txn_total_paid: {path: txnTotalPaid, type: decimal, nullable: true}
+      when_paid: {path: whenPaid, type: date, nullable: true}
+      credit_card_account_key: {path: creditCardAccount\.key, type: string, nullable: true}
+      reversed_by_key: {path: reversedBy\.key, type: string, nullable: true}
+      reversal_of_key: {path: reversalOf\.key, type: string, nullable: true}
+      entity_key: {path: entity\.key, type: string, nullable: true}
+      exchange_rate_date: {path: currency\.exchangeRate\.date, type: date, nullable: true}
+      exchange_rate: {path: currency\.exchangeRate\.rate, type: decimal, nullable: true}
+      exchange_rate_type_id: {path: currency\.exchangeRate\.typeId, type: string, nullable: true}
+  - name: credit_card_transaction_lines
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, timestamps, dimensions, currencies, remainder]
+    body:
+      encoding: json
+      template:
+        object: cash-management/credit-card-txn-line
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - description
+          - lineNumber
+          - isBillable
+          - amount
+          - totalTxnAmount
+          - txnAmount
+          - totalPaid
+          - txnTotalPaid
+          - accountLabel.key
+          - glAccount.key
+          - taxDetail.key
+          - baseLocation.key
+          - creditCardTxn.key
+          - dimensions.location.key
+          - dimensions.department.key
+          - dimensions.class.key
+          - dimensions.project.key
+          - dimensions.customer.key
+          - dimensions.vendor.key
+          - dimensions.employee.key
+          - dimensions.item.key
+          - dimensions.warehouse.key
+          - dimensions.task.key
+          - dimensions.costType.key
+          - dimensions.contract.key
+          - currency.baseCurrency
+          - currency.txnCurrency
+          - currency.exchangeRate.date
+          - currency.exchangeRate.rate
+        orderBy: [{key: asc}]
+    fields:
+      description: string?
+      line_number: {path: lineNumber, type: int64, nullable: true}
+      is_billable: {path: isBillable, type: bool, nullable: true}
+      amount: decimal?
+      total_txn_amount: {path: totalTxnAmount, type: decimal, nullable: true}
+      txn_amount: {path: txnAmount, type: decimal, nullable: true}
+      total_paid: {path: totalPaid, type: decimal, nullable: true}
+      txn_total_paid: {path: txnTotalPaid, type: decimal, nullable: true}
+      account_label_key: {path: accountLabel\.key, type: string, nullable: true}
+      gl_account_key: {path: glAccount\.key, type: string, nullable: true}
+      tax_detail_key: {path: taxDetail\.key, type: string, nullable: true}
+      base_location_key: {path: baseLocation\.key, type: string, nullable: true}
+      credit_card_txn_key: {path: creditCardTxn\.key, type: string, nullable: true}
+      dimension_warehouse_key: {path: dimensions\.warehouse\.key, type: string, nullable: true}
+      dimension_task_key: {path: dimensions\.task\.key, type: string, nullable: true}
+      dimension_cost_type_key: {path: dimensions\.costType\.key, type: string, nullable: true}
+      dimension_contract_key: {path: dimensions\.contract\.key, type: string, nullable: true}
+      exchange_rate_date: {path: currency\.exchangeRate\.date, type: date, nullable: true}
+      exchange_rate: {path: currency\.exchangeRate\.rate, type: decimal, nullable: true}

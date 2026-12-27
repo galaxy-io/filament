@@ -3,6 +3,7 @@ import { type FC, useMemo } from "react";
 import { PlusIcon } from "@phosphor-icons/react";
 
 import Button, { ButtonSize, ButtonVariant } from "@galaxy-io/dls/buttons/Button";
+import EmptyLayout from "@galaxy-io/dls/layout/EmptyLayout";
 import Flex, { AlignItems } from "@galaxy-io/dls/layout/Flex";
 import PageLayout from "@galaxy-io/dls/layout/PageLayout";
 import type { TableSort } from "@galaxy-io/dls/table/types";
@@ -65,7 +66,10 @@ const PipelinesPage: FC = () => {
   const renderContent = () => {
     if (isFirstRun) {
       return (
-        <PipelinesPageEmptyGraphic
+        <EmptyLayout
+          graphic={<PipelinesPageEmptyGraphic />}
+          header="No pipelines found"
+          description="Create pipelines to move data between your connectors."
           actions={
             <Flex alignItems={AlignItems.CENTER} gap={16}>
               <Button
@@ -98,14 +102,12 @@ const PipelinesPage: FC = () => {
     <PageLayout
       header="Pipelines"
       actions={
-        isFirstRun ? undefined : (
-          <Button
-            label={PIPELINE_CREATE_TITLE}
-            icon={PlusIcon}
-            variant={ButtonVariant.PRIMARY}
-            onClick={handleNewPipeline}
-          />
-        )
+        <Button
+          label={PIPELINE_CREATE_TITLE}
+          icon={PlusIcon}
+          variant={ButtonVariant.PRIMARY}
+          onClick={handleNewPipeline}
+        />
       }
       toolbar={<ListSearch placeholder="Search pipelines" />}
     >

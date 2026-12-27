@@ -117,6 +117,101 @@ func TestReceiverSingleURLNeedsRoute(t *testing.T) {
 	}
 }
 
+func TestReceiverVerificationAndDeduplication(t *testing.T) {
+	path := "/hooks/" + receiverSource + "/submissions"
+	for _, tc := range []struct {
+		name, profile, params, body, header, value, wantID string
+		ingress                                            Ingress
+	}{
+		{
+			name: "signed submission ID", profile: HMAC,
+			params: `{"signature":{"header":"Framer-Signature","prefix":"sha256="},"signed":"{body}{delivery_id}"}`,
+			body:   `{"name":"Ada"}`, header: "Framer-Webhook-Submission-Id", value: "submission-1", wantID: "submission-1",
+			ingress: Ingress{Deduplicate: DeduplicateDeliveryID, DeliveryID: &ValueSource{Header: "framer-webhook-submission-id"}},
+		},
+		{
+			name: "no sender ID", profile: SharedSecretHeader,
+			params: `{"prefix":"Bearer "}`, body: `{"name":"Ada"}`, header: "Authorization", value: "Bearer k",
+			ingress: Ingress{Deduplicate: DeduplicateNone},
+		},
+		{
+			name: "body identifies the delivery", profile: SharedSecretHeader,
+			params: `{"prefix":"Bearer "}`, body: `{"name":"Ada"}`, header: "Authorization", value: "Bearer k",
+			wantID:  BodyDeliveryID("submissions", []byte(`{"name":"Ada"}`)),
+			ingress: Ingress{Deduplicate: DeduplicateBody},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ingress, err := ParseIngress(StoredIngress(tc.ingress))
+			if err != nil {
+				t.Fatal(err)
+			}
+			box := &stubInbox{}
+			h := &Receiver{Inbox: box, Endpoints: stubResolver{Resolved{
+				Endpoint: Endpoint{
+					Tenant: filament.DefaultTenantID, SourceID: receiverSource, Verifier: tc.profile,
+					VerifierParams: json.RawMessage(tc.params), Ingress: ingress,
+					Enabled: true, Accepting: true, Resources: []string{"submissions"},
+				},
+				Keys: [][]byte{[]byte("k")},
+			}}}
+			request := func(value string) *http.Request {
+				r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(tc.body))
+				r.Header.Set(tc.header, value)
+				if tc.profile == HMAC {
+					r.Header.Set("Framer-Signature", "sha256="+hex.EncodeToString(sign(sha256.New, []byte("k"), []byte(tc.body+tc.value))))
+				}
+				return r
+			}
+			if w := serve(h, request("changed")); w.Code != http.StatusUnauthorized || len(box.accepted) != 0 {
+				t.Fatalf("changed request: status %d, accepted %d", w.Code, len(box.accepted))
+			}
+			if w := serve(h, request(tc.value)); w.Code != http.StatusAccepted || len(box.accepted) != 1 {
+				t.Fatalf("verified request: status %d, accepted %d", w.Code, len(box.accepted))
+			}
+			if got := box.accepted[0]; got.ProviderDeliveryID != tc.wantID ||
+				got.SkipDeduplication != (tc.ingress.Deduplicate == DeduplicateNone) {
+				t.Fatalf("delivery: %+v", got)
+			}
+		})
+	}
+}
+
+// A body-hash ID is stable for the same bytes, changes with the body, and is
+// scoped to the resource, because the inbox deduplicates per endpoint.
+func TestBodyDeliveryID(t *testing.T) {
+	id := BodyDeliveryID("leads", []byte(`{"email":"ada@example.com"}`))
+	if !validToken(id, maxDeliveryID) {
+		t.Fatalf("%q is not a valid delivery ID", id)
+	}
+	for name, other := range map[string]string{
+		"changed body":      BodyDeliveryID("leads", []byte(`{"email":"ada@example.org"}`)),
+		"another resource":  BodyDeliveryID("accounts", []byte(`{"email":"ada@example.com"}`)),
+		"shifted separator": BodyDeliveryID("lead", []byte(`s{"email":"ada@example.com"}`)),
+	} {
+		if other == id {
+			t.Errorf("%s: same delivery ID", name)
+		}
+	}
+	if BodyDeliveryID("leads", []byte(`{"email":"ada@example.com"}`)) != id {
+		t.Fatal("identical body: different delivery ID")
+	}
+	for name, tc := range map[string]struct {
+		profile string
+		ingress Ingress
+	}{
+		"body with a delivery ID source": {SharedSecretHeader, Ingress{Deduplicate: DeduplicateBody, DeliveryID: &ValueSource{Header: "X-Id"}}},
+		"body with a protocol ID":        {StandardWebhooks, Ingress{Deduplicate: DeduplicateBody}},
+	} {
+		if _, err := BuildIngressVerifier(tc.profile, nil, tc.ingress); err == nil {
+			t.Errorf("%s: verifier built", name)
+		}
+	}
+	if _, err := BuildIngressVerifier(HMAC, json.RawMessage(`{"signature":{"header":"X-Sig"}}`), Ingress{Deduplicate: DeduplicateBody}); err != nil {
+		t.Fatalf("hmac by body: %v", err)
+	}
+}
+
 func TestIngressValidate(t *testing.T) {
 	for name, ingress := range map[string]Ingress{
 		"route without events": {Route: &Route{Event: ValueSource{Header: "X-Event"}}},

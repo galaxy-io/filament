@@ -1,0 +1,177 @@
+---
+title: "Build a sample pipeline with test data"
+sidebarTitle: "Sample pipeline"
+description: "Run a Filament pipeline from the Sample source to the stdout sink, read its output and change it safely. No database or credentials needed."
+---
+
+A sample pipeline moves made-up rows and prints them. Use it to learn how pipelines behave, or to check that a new install works, before you point Filament at real data.
+
+<Visibility for="humans">
+<div className="gx-flow" role="img" aria-label="The Sample source generates rows, Filament moves them, and the stdout sink prints them">
+  <div className="gx-flow-group">
+    <div className="gx-flow-label">A sample pipeline</div>
+    <div className="gx-flow-row">
+      <div className="gx-node"><div className="gx-node-title">Sample source</div><div className="gx-node-sub">generates rows</div></div>
+      <div className="gx-flow-arrow" />
+      <div className="gx-node gx-node-accent"><div className="gx-node-title">Filament</div><div className="gx-node-sub">moves them</div></div>
+      <div className="gx-flow-arrow" />
+      <div className="gx-node"><div className="gx-node-title">stdout sink</div><div className="gx-node-sub">prints them as JSON</div></div>
+    </div>
+  </div>
+</div>
+</Visibility>
+
+<Visibility for="agents">
+  The Sample source generates rows, Filament moves them, and the stdout sink prints them.
+
+  1. A sample pipeline: Sample source (generates rows), Filament (moves them), stdout sink (prints them as JSON)
+</Visibility>
+
+<Info>
+  **Before you start**
+
+  You need Filament installed and running. See the [Quickstart](/pages/how-to/first-pipeline).
+</Info>
+
+<Steps titleSize="h3">
+  <Step title="Connect Sample and stdout">
+    <Tabs>
+      <Tab title="Web app">
+        Choose **New source**, find **Sample Generator** and select **Connect**. Name the connection, then choose **Validate** and **Create connection**. Choose **New sink** and connect **Standard Output (NDJSON)** the same way.
+
+        <img className="shot" src="/images/screenshots/source-catalog-sample.png" alt="The New source catalog filtered to Sample Generator" />
+      </Tab>
+      <Tab title="CLI">
+        ```sh Terminal
+        filament source create demo --source-connector sample
+        filament sink create console --sink-connector stdout
+        ```
+      </Tab>
+    </Tabs>
+  </Step>
+
+  <Step title="Create the pipeline">
+    The Sample source offers two resources, `users` and `orders`. Ask for five rows of each.
+
+    <Tabs>
+      <Tab title="Web app">
+        Choose **New pipeline** and pick your source and sink. Select `users` and `orders` and set their write mode to **Replace**. On the **Configure delivery** step, set **Rows** to `5` on the source. Name the pipeline and choose **Create pipeline**.
+
+        <img className="shot" src="/images/screenshots/pipeline-select-resources.png" alt="The Select resources step with users and orders selected" />
+
+        <img className="shot" src="/images/screenshots/pipeline-configure-delivery.png" alt="The Configure delivery step with Rows set to 5 on the source" />
+      </Tab>
+      <Tab title="CLI">
+        ```sh Terminal
+        filament pipeline create demo-to-console \
+          --source demo \
+          --sink console \
+          --resources users,orders \
+          --sync-mode full \
+          --write-mode replace \
+          --source-rows 5
+        ```
+      </Tab>
+    </Tabs>
+  </Step>
+
+  <Step title="Run it">
+    <Tabs>
+      <Tab title="Web app">
+        Choose **Run**, then **Run now**. Open **History** to see the run and how many records each resource moved.
+
+        <img className="shot" src="/images/screenshots/history-run-detail.png" alt="The History tab with a run opened to show each resource" />
+      </Tab>
+      <Tab title="CLI">
+        ```sh Terminal
+        filament run demo-to-console
+        ```
+      </Tab>
+    </Tabs>
+  </Step>
+
+  <Step title="Read the output">
+    The stdout sink prints one line of JSON for each row, then one summary line that starts with `#`.
+
+    ```text Output
+    {"i":0,"resource":"users","_filament_run_id":"...","_filament_run_started_at":"..."}
+    {"i":1,"resource":"users","_filament_run_id":"...","_filament_run_started_at":"..."}
+    # {"sink":"stdout","run":"...","resources":[{"name":"users","uri":"stdout://<run>/users","records":5,"bytes":...}]}
+    ```
+
+    | Part | What it tells you |
+    | --- | --- |
+    | `i` and `resource` | The row's data. Sample rows are numbered from 0. |
+    | `_filament_run_id` | The run that wrote the row. Filament adds it in every sink. |
+    | `_filament_run_started_at` | When that run started. |
+    | The `#` line | What the sink wrote for each resource, with record and byte counts. |
+
+    A saved pipeline writes these lines to the engine's logs, and the CLI prints a one-line summary of the run. To see the rows in your terminal, run the same transfer inline.
+
+    ```sh Terminal
+    filament run --source-connector sample --sink-connector stdout --write-mode replace
+    ```
+  </Step>
+
+  <Step title="Change it and run again">
+    Ask for more rows and run it again.
+
+    ```sh Terminal
+    filament pipeline edit demo-to-console --source-rows 100
+    filament run demo-to-console
+    filament run ls demo-to-console
+    ```
+
+    The history lists both runs. The second one shows a new pipeline version, because saving an edit creates one.
+  </Step>
+</Steps>
+
+## Good to know
+
+<Visibility for="humans">
+<div className="gx-points">
+  <div>
+    <div className="gx-point-label">One-off runs</div>
+    <p>With the CLI, you can run without saving anything. Pass <code>--source-connector sample --sink-connector stdout</code> to <code>filament run</code>.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Modes</div>
+    <p>The Sample source supports full reads with replace writes only. The default write mode, upsert, fails here.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">A failed run</div>
+    <p>Lines already printed stay printed. A run that fails prints no summary line.</p>
+  </div>
+</div>
+</Visibility>
+
+<Visibility for="agents">
+  - **One-off runs**: With the CLI, you can run without saving anything. Pass `--source-connector sample --sink-connector stdout` to `filament run`.
+  - **Modes**: The Sample source supports full reads with replace writes only. The default write mode, upsert, fails here.
+  - **A failed run**: Lines already printed stay printed. A run that fails prints no summary line.
+</Visibility>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Transform data in a pipeline" href="/pages/how-to/transform-data">
+    Rename, drop and compute columns on the way through.
+  </Card>
+  <Card title="PostgreSQL to ClickHouse" href="/pages/how-to/postgres-to-clickhouse">
+    Move real tables, on your own machine.
+  </Card>
+</CardGroup>
+
+## Common questions
+
+<AccordionGroup>
+  <Accordion title="What is the Sample source for?">
+    It generates predictable rows without any external system. Use it for demos, for tests and to check that a pipeline is wired up end to end.
+  </Accordion>
+  <Accordion title="Can I test change data capture with it?">
+    No. The Sample source supports full reads only. To try CDC, use a real database on a [deployed Filament](/pages/guides/deployment/overview).
+  </Accordion>
+  <Accordion title="Does the stdout sink store anything?">
+    No. It prints each row and keeps nothing, so there is nothing to roll back.
+  </Accordion>
+</AccordionGroup>

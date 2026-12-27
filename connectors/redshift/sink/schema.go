@@ -31,6 +31,7 @@ type internalColumn struct {
 }
 
 type tableDefinition struct {
+	mask           internalColumn
 	name           string
 	qualified      string
 	columns        []columnDefinition

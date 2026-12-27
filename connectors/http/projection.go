@@ -60,6 +60,10 @@ func projectRecord(res manifest.Resource, record map[string]any, parent Capture,
 	out := make(map[string]any, len(res.Fields))
 	var remainder map[string]any
 	for _, field := range res.Fields {
+		// Delivery metadata is not in the record. The webhook reader fills it.
+		if field.Delivery != "" {
+			continue
+		}
 		if field.Value != nil {
 			value, err := template.Render(*field.Value, template.Scope{Config: config, Parent: parent})
 			if err != nil {
@@ -179,7 +183,7 @@ func projectTuple(field manifest.FieldSpec, res manifest.Resource, record map[st
 func recordRemainder(record map[string]any, fields manifest.FieldList) map[string]any {
 	out := deepCopyMap(record)
 	for _, field := range fields {
-		if field.Value != nil || len(field.Tuple) > 0 || field.MaxString != "" || field.Mode == "remainder" || strings.HasPrefix(field.Path, "parent.") {
+		if field.Value != nil || len(field.Tuple) > 0 || field.MaxString != "" || field.Delivery != "" || field.Mode == "remainder" || strings.HasPrefix(field.Path, "parent.") {
 			continue
 		}
 		if len(field.Shape) > 0 {

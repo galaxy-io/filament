@@ -180,4 +180,4 @@ export const isWebhookProviderIssued = (webhook: WebhookSpec) =>
   webhook.secretIssuer === WebhookSecretIssuer.PROVIDER;
 
 export const getWebhookConnectorTileBadge = (webhook: WebhookSpec | undefined) =>
-  webhook?.ingestionField ? ConnectorTileBadge.WEBHOOKS : undefined;
+  hasFixedWebhookResources(webhook) ? ConnectorTileBadge.WEBHOOKS : undefined;

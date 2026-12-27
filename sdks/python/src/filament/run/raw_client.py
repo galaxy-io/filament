@@ -33,6 +33,7 @@ class RawRunClient:
         *,
         connect_timeout_ms: typing.Optional[ConnectTimeoutHeader] = None,
         run_id: typing.Optional[str] = OMIT,
+        include_schema_history: typing.Optional[bool] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[IngestionV1GetRunResponse]:
         """
@@ -42,6 +43,8 @@ class RawRunClient:
             Define the timeout, in ms
 
         run_id : typing.Optional[str]
+
+        include_schema_history : typing.Optional[bool]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -56,6 +59,7 @@ class RawRunClient:
             method="POST",
             json={
                 "runId": run_id,
+                "includeSchemaHistory": include_schema_history,
             },
             headers={
                 "content-type": "application/json",
@@ -247,6 +251,7 @@ class AsyncRawRunClient:
         *,
         connect_timeout_ms: typing.Optional[ConnectTimeoutHeader] = None,
         run_id: typing.Optional[str] = OMIT,
+        include_schema_history: typing.Optional[bool] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[IngestionV1GetRunResponse]:
         """
@@ -256,6 +261,8 @@ class AsyncRawRunClient:
             Define the timeout, in ms
 
         run_id : typing.Optional[str]
+
+        include_schema_history : typing.Optional[bool]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -270,6 +277,7 @@ class AsyncRawRunClient:
             method="POST",
             json={
                 "runId": run_id,
+                "includeSchemaHistory": include_schema_history,
             },
             headers={
                 "content-type": "application/json",

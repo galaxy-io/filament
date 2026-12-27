@@ -45,7 +45,7 @@ func Run(ctx context.Context, sources filament.SourceRegistry, sinks filament.Si
 	defer func() { _ = subscription.Close() }()
 	store := sqlite.NewMemory()
 	defer func() { _ = store.Close() }()
-	alc, err := alchemy.FromEnv(store)
+	alc, err := alchemy.FromEnv()
 	if err != nil {
 		return err
 	}

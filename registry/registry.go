@@ -20,6 +20,7 @@ var ErrUnknownProvider = errors.New("registry: unknown provider")
 type registration[P any] struct {
 	factory   func() P
 	isPreview bool
+	isCustom  bool
 }
 
 type providerRegistry[P, S any] struct {
@@ -145,7 +146,7 @@ func (r *providerRegistry[P, S]) configured(fresh *providerRegistry[P, S], confi
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	for name, registered := range r.factories {
-		fresh.factories[name] = registration[P]{isPreview: registered.isPreview, factory: func() P {
+		fresh.factories[name] = registration[P]{isPreview: registered.isPreview, isCustom: registered.isCustom, factory: func() P {
 			provider := registered.factory()
 			configure(provider)
 			return provider
@@ -208,7 +209,7 @@ var _ filament.SourceRegistry = (*Sources)(nil)
 // Neither input is mutated, and source factories still produce fresh instances.
 func (r *Sources) WithOverrides(overrides *Sources) (*Sources, error) {
 	merged := NewSources()
-	for _, sources := range []*Sources{r, overrides} {
+	for i, sources := range []*Sources{r, overrides} {
 		if sources == nil {
 			return nil, errors.New("registry: nil source registry")
 		}
@@ -223,6 +224,7 @@ func (r *Sources) WithOverrides(overrides *Sources) (*Sources, error) {
 				p.mu.RUnlock()
 				return nil, fmt.Errorf("registry: cannot replace source alias %q with a concrete registration", name)
 			}
+			registration.isCustom = registration.isCustom || i == 1
 			merged.providers.factories[name] = registration
 		}
 		for name, target := range p.aliases {
@@ -335,6 +337,7 @@ func (r *Sources) Specs() []filament.ConnectorSpec {
 		spec.Name = name
 		spec.AliasTarget = aliases[name]
 		spec.IsPreview = registration.isPreview
+		spec.IsCustom = registration.isCustom
 		specs = append(specs, spec)
 	}
 	return specs

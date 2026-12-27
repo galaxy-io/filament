@@ -15,6 +15,7 @@ import type {
   PipelineResourceStatus,
 } from "@/pages/pipelines/components/resource/types";
 import type { PipelineScheduleState } from "@/pages/pipelines/components/schedule/types";
+import type { PipelineSchemaMode } from "@/pages/pipelines/components/schema/types";
 
 import type { FilamentFlowSeed } from "@/module/schemas";
 
@@ -58,6 +59,7 @@ export interface CreatePipelineModalState {
   notifiers: PipelineNotifier[];
   workerConfiguration: string;
   failOnError: Pipeline["failOnError"];
+  schemaMode: PipelineSchemaMode;
   isSubmitting: boolean;
 }
 
@@ -104,6 +106,7 @@ interface CreatePipelineModalDerivedState {
   hasReadLevers: boolean;
   rowsBySink: Record<Connection["id"], CreatePipelineModalResourceRow[]>;
   sinks: CreatePipelineModalSinkRow[];
+  schemaNodeIds: Set<Connection["id"]>;
   replication: ReplicationMode;
   issuesBySink: Record<Connection["id"], string[]>;
   selectedCountBySink: Record<Connection["id"], number>;

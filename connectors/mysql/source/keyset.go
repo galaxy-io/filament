@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
@@ -204,7 +205,7 @@ func (s *Source) ExtractFrom(ctx context.Context, sink arrowbatch.Inlet, opts fi
 		if ks, ok := checkpoint.ParseKeyset(prev[table]); ok && len(ks.Cols) > 0 {
 			plan = &ks
 		}
-		tjobs, err := s.tableJobs(ctx, sink, table, plan, opts.Limit)
+		tjobs, err := s.planTable(ctx, sink, table, plan, opts.Limit)
 		if err != nil {
 			return err
 		}
@@ -456,7 +457,11 @@ func (s *Source) withSnapshotTx(ctx context.Context, job func(context.Context, q
 	if _, err := conn.ExecContext(ctx, "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY"); err != nil {
 		return fmt.Errorf("begin snapshot tx: %w", err)
 	}
-	defer func() { _, _ = conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK") }()
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_, _ = conn.ExecContext(cleanup, "ROLLBACK")
+	}()
 	return job(ctx, conn)
 }
 

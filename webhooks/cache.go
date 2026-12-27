@@ -107,7 +107,7 @@ func (c *EndpointCache) load(ctx context.Context, sourceID string) (Resolved, er
 	if endpoint.SourceID != sourceID || endpoint.Tenant == "" {
 		return Resolved{}, filament.ErrNotFound
 	}
-	verifier, err := BuildVerifier(endpoint.Verifier, endpoint.VerifierParams)
+	verifier, err := BuildIngressVerifier(endpoint.Verifier, endpoint.VerifierParams, endpoint.Ingress)
 	if err != nil {
 		return Resolved{}, err
 	}

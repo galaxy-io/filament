@@ -1,0 +1,87 @@
+resources:
+  # Full reads only. modifiedOn can be null and is not a documented sort field.
+  - name: tasks
+    path: /taskmanagement/v2/tenant/{{ config.tenant_id }}/tasks
+    primary_key: [id]
+    fields:
+      id: int64
+      taskNumber: int64?
+      name: string?
+      description: string?
+      status: string?
+      priority: string?
+      active: bool?
+      isClosed: bool?
+      reportedById: int64?
+      assignedToId: int64?
+      involvedEmployeeIdList: json?
+      businessUnitId: int64?
+      employeeTaskTypeId: int64?
+      employeeTaskSourceId: int64?
+      employeeTaskResolutionId: int64?
+      customerId: int64?
+      customerName: string?
+      jobId: int64?
+      jobNumber: string?
+      projectId: int64?
+      refundIssued: string?
+      reportedOn: string?
+      completeBy: string?
+      closedOn: string?
+      descriptionModifiedOn: string?
+      descriptionModifiedById: int64?
+      createdOn: string?
+      modifiedOn: string?
+      comments: json?
+      attachments: json?
+      subTasksData: json?
+      raw: {path: $, type: json, mode: remainder}
+    query:
+      active: "Any"
+      includeSubtasks: "true"
+      sort: "+Id"
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.pageSize
+          page_size: 1000
+          more: hasMore
+  # One response carries every task lookup, so each resource reads its own array.
+  - name: task_types
+    path: /taskmanagement/v2/tenant/{{ config.tenant_id }}/data
+    primary_key: [id]
+    fields:
+      id: int64
+      name: string?
+      active: bool?
+      createdOn: string?
+      excludedTaskResolutionIds: json?
+      raw: {path: $, type: json, mode: remainder}
+    response:
+      records: $.taskTypes
+      pagination: none
+  - name: task_sources
+    path: /taskmanagement/v2/tenant/{{ config.tenant_id }}/data
+    primary_key: [id]
+    fields:
+      id: int64
+      name: string?
+      active: bool?
+      raw: {path: $, type: json, mode: remainder}
+    response:
+      records: $.taskSources
+      pagination: none
+  - name: task_resolutions
+    path: /taskmanagement/v2/tenant/{{ config.tenant_id }}/data
+    primary_key: [id]
+    fields:
+      id: int64
+      name: string?
+      type: string?
+      active: bool?
+      excludedTaskTypeIds: json?
+      raw: {path: $, type: json, mode: remainder}
+    response:
+      records: $.taskResolutions
+      pagination: none

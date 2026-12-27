@@ -2,6 +2,7 @@ import type { FC } from "react";
 
 import { Position } from "@xyflow/react";
 
+import Chip, { ChipSize, ChipVariant } from "@galaxy-io/dls/chips/Chip";
 import Flex, { AlignItems, JustifyContent } from "@galaxy-io/dls/layout/Flex";
 import FlexItem from "@galaxy-io/dls/layout/FlexItem";
 import Text, { TextSize, TextVariant } from "@galaxy-io/dls/text/Text";
@@ -37,12 +38,16 @@ const PipelineCanvasNodeSourceIslandTableRow: FC<PipelineCanvasNodeSourceIslandT
       </Text>
     </FlexItem>
     {table.hasTransform && <PipelineTransformFieldsMarker isInvalid={table.isInvalid} />}
+    {table.schemaStatus && (
+      <Chip label={table.schemaStatus} variant={ChipVariant.WARNING} size={ChipSize.X_SMALL} />
+    )}
     <PipelineCanvasNodeHandle
       id={table.name}
       kind={ConnectorKind.SOURCE}
       position={Position.Right}
       isConnected={table.isConnected}
       isInvalid={table.isInvalid}
+      isWarning={!!table.schemaStatus}
     />
   </Flex>
 );

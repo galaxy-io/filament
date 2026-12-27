@@ -1,0 +1,183 @@
+# Customer requests. The customers feature must be enabled in the workspace.
+resources:
+  - name: customers
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      approximate_need_count: {path: approximateNeedCount, type: float64, nullable: true}
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      domains: json?
+      external_ids: {path: externalIds, type: json, nullable: true}
+      integration_id: {path: integration.id, type: string, nullable: true}
+      logo_url: {path: logoUrl, type: string, nullable: true}
+      main_source_id: {path: mainSourceId, type: string, nullable: true}
+      name: string?
+      owner_id: {path: owner.id, type: string, nullable: true}
+      revenue: int64?
+      size: float64?
+      slack_channel_id: {path: slackChannelId, type: string, nullable: true}
+      slug_id: {path: slugId, type: string, nullable: true}
+      status_id: {path: status.id, type: string, nullable: true}
+      tier_id: {path: tier.id, type: string, nullable: true}
+      updated_at: {path: updatedAt, type: timestamptz}
+      url: string?
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query Customers($first: Int!, $after: String, $updatedAfter: DateTimeOrDuration!) {
+            customers(first: $first, after: $after, includeArchived: true, orderBy: updatedAt, filter: { updatedAt: { gt: $updatedAfter } }) {
+              nodes {
+                id approximateNeedCount archivedAt createdAt domains externalIds integration { id } logoUrl
+                mainSourceId name owner { id } revenue size slackChannelId slugId status { id } tier { id }
+                updatedAt url
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+          updatedAfter: "1970-01-01T00:00:00Z"
+    response:
+      records: $.data.customers.nodes
+      pagination:
+        cursor:
+          response: data.customers.pageInfo.endCursor
+          request: body.variables.after
+          more: data.customers.pageInfo.hasNextPage
+          null_terminates: true
+    incremental:
+      cursor_field: updated_at
+      start_param: variables.updatedAfter
+      inject_into: body
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: customers_updated_at
+      comparator: time
+  - name: customer_needs
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      attachment_id: {path: attachment.id, type: string, nullable: true}
+      body: string?
+      comment_id: {path: comment.id, type: string, nullable: true}
+      content: string?
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      creator_id: {path: creator.id, type: string, nullable: true}
+      customer_id: {path: customer.id, type: string, nullable: true}
+      issue_id: {path: issue.id, type: string, nullable: true}
+      original_issue_id: {path: originalIssue.id, type: string, nullable: true}
+      priority: float64?
+      project_attachment_id: {path: projectAttachment.id, type: string, nullable: true}
+      project_id: {path: project.id, type: string, nullable: true}
+      updated_at: {path: updatedAt, type: timestamptz}
+      url: string?
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query CustomerNeeds($first: Int!, $after: String, $updatedAfter: DateTimeOrDuration!) {
+            customerNeeds(first: $first, after: $after, includeArchived: true, orderBy: updatedAt, filter: { updatedAt: { gt: $updatedAfter } }) {
+              nodes {
+                id archivedAt attachment { id } body comment { id } content createdAt creator { id }
+                customer { id } issue { id } originalIssue { id } priority project { id }
+                projectAttachment { id } updatedAt url
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+          updatedAfter: "1970-01-01T00:00:00Z"
+    response:
+      records: $.data.customerNeeds.nodes
+      pagination:
+        cursor:
+          response: data.customerNeeds.pageInfo.endCursor
+          request: body.variables.after
+          more: data.customerNeeds.pageInfo.hasNextPage
+          null_terminates: true
+    incremental:
+      cursor_field: updated_at
+      start_param: variables.updatedAfter
+      inject_into: body
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: customer_needs_updated_at
+      comparator: time
+  - name: customer_statuses
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      color: string?
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      description: string?
+      display_name: {path: displayName, type: string, nullable: true}
+      name: string?
+      position: float64?
+      updated_at: {path: updatedAt, type: timestamptz, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query CustomerStatuses($first: Int!, $after: String) {
+            customerStatuses(first: $first, after: $after, includeArchived: true) {
+              nodes {
+                id archivedAt color createdAt description displayName name position updatedAt
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+    response:
+      records: $.data.customerStatuses.nodes
+      pagination:
+        cursor:
+          response: data.customerStatuses.pageInfo.endCursor
+          request: body.variables.after
+          more: data.customerStatuses.pageInfo.hasNextPage
+          null_terminates: true
+  - name: customer_tiers
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      color: string?
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      description: string?
+      display_name: {path: displayName, type: string, nullable: true}
+      name: string?
+      position: float64?
+      updated_at: {path: updatedAt, type: timestamptz, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query CustomerTiers($first: Int!, $after: String) {
+            customerTiers(first: $first, after: $after, includeArchived: true) {
+              nodes {
+                id archivedAt color createdAt description displayName name position updatedAt
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+    response:
+      records: $.data.customerTiers.nodes
+      pagination:
+        cursor:
+          response: data.customerTiers.pageInfo.endCursor
+          request: body.variables.after
+          more: data.customerTiers.pageInfo.hasNextPage
+          null_terminates: true

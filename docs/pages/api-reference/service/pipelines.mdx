@@ -5,7 +5,7 @@ description: "Define data routes, save versioned changes, and schedule runs in F
 ---
 
 A pipeline connects sources to destinations. Its name, description, worker
-settings, and schedule can change in place. Its graph cannot: changing nodes,
+settings, and schedule can change in place. Its graph cannot. Changing nodes,
 routes, resources, or modes creates a new version. Existing runs continue to
 use the version on which they started. The messages are defined in
 `protos/ingestion/v1/pipelines.proto` and
@@ -22,7 +22,7 @@ winning on key conflicts.
 
 **Edges** route data from a source node to a sink node. An edge with an empty
 `resource` routes all enabled resources. A named `resource` is an additive
-per-resource route. On standard (query-based) connections an edge carries:
+per-resource route. On standard (query-based) connections an edge carries.
 
 - a per-resource `read_mode` (`FULL` or `INCREMENTAL`)
 - a `write_mode` (`APPEND`, `REPLACE`, or `UPSERT`)
@@ -42,12 +42,12 @@ source schema and reports issues by their path in the definition. See
 [the transform RPCs](/pages/api-reference/service/transformations) for the
 catalog.
 
-Two invariants:
+Two invariants.
 
 - Every edge on the same source-to-destination route must use the same write
-  mode — the write mode belongs to the route, not the individual edge.
+  mode, the write mode belongs to the route, not the individual edge.
 - Edges over CDC connections carry no read mode. Their route-wide write mode
-  can be `APPEND` or `MERGE`; when omitted, it defaults to `APPEND`.
+  can be `APPEND` or `MERGE`. When omitted, it defaults to `APPEND`.
 
 ## RPCs
 
@@ -56,6 +56,8 @@ Two invariants:
 | `ValidatePipeline` | Validate an inline, unsaved graph edge by edge |
 | `CreatePipeline` | Create the pipeline's metadata shell |
 | `CreatePipelineVersion` | Validate and persist a new immutable graph version |
+| `CheckPipelineSchema` | Inspect the saved tables without starting a run |
+| `ListSchemaReviews` | Read schema observations and review history |
 | `UpdatePipeline` | Update metadata in place. Never creates a version |
 | `GetPipeline` | Fetch a pipeline with optional expansions |
 | `GetPipelineVersion` | Fetch one version (`0` means current) |
@@ -95,9 +97,14 @@ pipeline's workers. The pipeline has no graph until the first
 resource and commits the others. Set it to true to stop the run at the first
 resource failure. Runs inherit the setting unless their options override it.
 
+`disable_conformance` defaults to false. A run then fits values to the
+destination's types and counts what it changed. Set it to true to fail a
+resource on the first value the destination cannot store. See
+[type conformance](/pages/guides/concepts/conformance).
+
 ## CreatePipelineVersion
 
-The only way to change what a pipeline does. The server:
+The only way to change what a pipeline does. The server.
 
 1. Runs full `ValidatePipeline` semantics on the submitted graph. An invalid
    graph is rejected with `invalid_argument` and nothing is written.
@@ -109,6 +116,34 @@ The only way to change what a pipeline does. The server:
 4. Persists the version as the new current version and refreshes the
    schedule's pre-created scheduled-run rows to point at it.
 
+## Schema reviews
+
+Call `CheckPipelineSchema` with `pipeline_id` to compare saved tables between
+Postgres and MySQL endpoints. The check supports named tables without transforms.
+It publishes observations asynchronously. It does not create tables or advance
+checkpoints. Set `hourly_schema_check` to opt into background checks.
+
+Call `ListSchemaReviews` with `pending_only` for the current queue, or request
+`include_transitions` for the decision history. Subscribe to
+`NOTIFIER_EVENT_SCHEMA_REVIEW` to receive new review notifications.
+
+Save decisions with `CreatePipelineVersion` and the `expected_version_id`
+you reviewed. Set `review_schema` on a named edge to require approval for
+eligible changes. Copy the proposal token into `approved_changes` by column.
+Use `keep_limits` to fit values to existing limits or `retain_columns` to
+preserve omitted nullable columns. The next run checks the live table and
+the sink policy again.
+
+For Postgres and MySQL sources, set `include_pattern` to a pattern with one
+wildcard such as `sales_*`. Enable `review_matches` to hold new tables for
+review. Incremental reads require this setting because each new table needs
+a usable cursor. Add a named edge to approve a table or add its name to
+`ignored_tables` to ignore it.
+
+A saved rejection holds the table without reopening the same proposal. A
+different change requires a new decision. Run history keeps the original
+preparation outcome and shows the current matching decision separately.
+
 ## UpdatePipeline
 
 Updates `name`, `description`, and `worker_configuration` without creating a
@@ -116,6 +151,7 @@ new version. Worker settings live on the pipeline so changing CPU or memory
 does not move the pipeline to a new set of resource checkpoints. Renaming a
 pipeline also leaves its graph unchanged. Set `fail_on_error` to change how
 future runs handle a resource failure, or omit it to keep the saved value.
+`disable_conformance` works the same way.
 
 ## GetPipeline, ListPipelines, versions
 
@@ -129,7 +165,7 @@ soft delete.
 
 ## Schedules
 
-A pipeline has at most one schedule. Its client-owned config:
+A pipeline has at most one schedule. Its client-owned config.
 
 - `cron`
 - `timezone`: IANA name, default UTC
@@ -159,9 +195,9 @@ and `DeletePipelineNotifier`. The messages are defined in
 The control plane and standalone application automatically deliver matching
 events as JSON webhooks or Slack messages.
 
-Create takes `pipeline_id` and a `notifier` input:
+Create takes `pipeline_id` and a `notifier` input.
 
-```json
+```json JSON
 {
   "pipelineId": "<pipeline-id>",
   "notifier": {
@@ -177,26 +213,42 @@ Create takes `pipeline_id` and a `notifier` input:
 }
 ```
 
-`events` lists one or more `NotifierEvent` values; there is no wildcard. The
+`events` lists one or more `NotifierEvent` values. There is no wildcard. The
 run lifecycle events are `NOTIFIER_EVENT_RUN_STARTED`,
 `NOTIFIER_EVENT_RUN_COMPLETED`, `NOTIFIER_EVENT_RUN_FAILED`,
 `NOTIFIER_EVENT_RUN_PARTIAL` (some resources landed, some failed),
 `NOTIFIER_EVENT_RUN_CANCELED`, and `NOTIFIER_EVENT_RUN_PAUSED`. Each webhook
 body carries the event `type` (for example `run.failed`), the `run_id`, and the
-time; `run.completed` adds `records` and `bytes`, and `run.paused` adds
-`committed`. Optional `resources` contains exact resource names; an empty list
+time. `run.completed` adds `records` and `bytes`, and `run.paused` adds
+`committed`.
+
+Two more events report on a continuous pipeline.
+`NOTIFIER_EVENT_BATCH_WRITTEN` fires for each batch a continuous run commits
+to a table. Its body is `batch.written` with the `resource`, `records` and
+`bytes`. It fires once per table per batch, so a busy stream sends many. A
+write that carries no records sends nothing.
+`NOTIFIER_EVENT_STREAM_ATTEMPT_ENDED` fires when a continuous run's worker
+ends with an error. Its body is `stream.attempt_ended` with the `error` text.
+The run itself may be retried or paused afterwards.
+
+`NOTIFIER_EVENT_SCHEMA_DETECTED` fires when a bounded or continuous run sees a
+schema difference on a table. Its body is `schema.detected` with the `resource`, the `side`
+(`source` or `sink`), the `policy` and a list of `changes`. Each change has a
+`kind` such as `add_field` and the `field` it applies to.
+
+Optional `resources` contains exact resource names. An empty list
 matches any resource. Headers are optional and can include a custom API-key header.
 Filament supplies `Content-Type` and `X-Filament-*` headers, so those names
 cannot be overridden.
 
 Notifier config follows the same split as connection config. The URL is plain
-configuration and is returned in `config.url`. Headers are the only secret:
+configuration and is returned in `config.url`. Headers are the only secret.
 they are extracted from `config`, stored through the configured secrets
 provider, and appear in responses only as `secret_refs.headers`. A webhook
 without headers needs no secrets provider. To use a pre-existing secret, omit
-`config.headers` and supply `secret_refs.headers` instead; its value must be a
+`config.headers` and supply `secret_refs.headers` instead. Its value must be a
 JSON object of header names to string values. Read-only providers, including
-environment variables, support this reference form; inline values require a
+environment variables, support this reference form. Inline values require a
 writable provider. Saving validates the destination's format but does not
 contact the endpoint or verify its credentials.
 
@@ -204,13 +256,13 @@ Update takes `pipeline_id`, `notifier_id`, and the replacement `notifier`
 settings. Send `config.url` and echo the `secret_refs` you last read. Omit
 `config.headers` to keep the current header secret, send an empty object to
 remove it, or send new values to replace it. The notification type cannot
-change. The last write wins; updating or deleting a deleted notifier returns
+change. The last write wins. Updating or deleting a deleted notifier returns
 `not_found`. Delete takes the same IDs.
 
 List returns all live notifiers for the pipeline, including disabled ones.
 Notifiers are soft-deleted with their pipeline. Replaced or deleted secrets
 created by this API are removed on a best-effort basis after the database
-change succeeds; external references are never deleted.
+change succeeds. External references are never deleted.
 
 Webhook delivery makes up to 10 attempts with exponential backoff. Delivery
 failures do not affect pipeline results. Restarts can cause duplicate webhooks
@@ -221,7 +273,7 @@ and receivers should use `X-Filament-Delivery-ID` to recognize them.
 A notifier with `NOTIFICATION_TYPE_SLACK` posts each matching event to a Slack
 incoming webhook as a Block Kit message with a status color.
 
-```json
+```json JSON
 {
   "pipelineId": "<pipeline-id>",
   "notifier": {
@@ -249,6 +301,8 @@ The URL must use `https` and the host `hooks.slack.com` or
 
 Each message names the pipeline and the outcome, followed by the run ID and
 the event time. `run.completed` adds the record and byte counts, and
-`run.paused` adds whether the run committed. Slack notifiers take no custom
+`run.paused` adds whether the run committed. `batch.written` adds the table
+and its record and byte counts, `stream.attempt_ended` adds the error, and
+`schema.detected` adds the table and its changes. Slack notifiers take no custom
 headers. Delivery follows the same attempts and backoff as webhooks, and a
 restart can post the same message twice.

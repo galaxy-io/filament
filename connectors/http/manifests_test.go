@@ -34,7 +34,7 @@ func TestManifests(t *testing.T) {
 }
 
 func TestLinearManifestUsesExclusiveIncrementalBoundary(t *testing.T) {
-	data, err := os.ReadFile("manifests/linear/unversioned/manifest.yaml")
+	data, err := manifest.ReadFS(os.DirFS("manifests/linear/unversioned"), "manifest.yaml")
 	if err != nil {
 		t.Fatalf("read Linear manifest: %v", err)
 	}
@@ -42,7 +42,8 @@ func TestLinearManifestUsesExclusiveIncrementalBoundary(t *testing.T) {
 	if strings.Contains(manifestText, "updatedAt: { gte: $updatedAfter }") {
 		t.Fatal("Linear incremental queries must not replay the saved watermark boundary")
 	}
-	if got := strings.Count(manifestText, "updatedAt: { gt: $updatedAfter }"); got != 4 {
-		t.Fatalf("exclusive Linear incremental filters = %d, want 4", got)
+	filters := strings.Count(manifestText, "updatedAt: { gt: $updatedAfter }")
+	if declared := strings.Count(manifestText, "$updatedAfter: DateTimeOrDuration!"); filters < 4 || filters != declared {
+		t.Fatalf("exclusive Linear incremental filters = %d, want one per declared watermark (%d)", filters, declared)
 	}
 }

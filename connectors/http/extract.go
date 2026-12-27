@@ -39,9 +39,10 @@ func (c *Connector) extract(ctx context.Context, sink recordSink, opts extractOp
 	c.incrementalResources = opts.IncrementalResources
 	c.buildEnabledFilter(opts.EnabledResources)
 	c.buildResourceFilter(opts.Resources)
-	c.resetExportParentPagination()
+	c.resetParentPagination()
 	c.mu.Lock()
 	c.parentRecords = make(map[string][]Capture)
+	c.childWatermarks = make(map[string]*childWatermark)
 	c.mu.Unlock()
 
 	requests, err := requestResources(c.manifest.Resources, opts.Resources)
@@ -174,8 +175,7 @@ func (c *Connector) extractChildResource(ctx context.Context, res manifest.Resou
 	if err := g.Wait(); err != nil {
 		return err
 	}
-
-	return nil
+	return c.commitChildWatermark(res, sink)
 }
 
 // A captured null path parameter cannot address a child resource. Keep the
@@ -279,7 +279,7 @@ func (c *Connector) newTracker(res manifest.Resource, stateResource string) (*in
 	}
 	spec := *res.Incremental
 	if field, ok := manifest.IncrementalCursorField(res); ok {
-		spec.CursorPath = field.Path
+		spec.CursorPath, spec.CursorUnit = field.Path, field.Unit
 	}
 	if lookback, ok := c.incrementalLookbacks[stateResource]; ok {
 		spec.OverlapSeconds = lookback
@@ -499,13 +499,16 @@ func (c *Connector) buildEnabledFilter(refs []resourceRef) {
 // Parent captures are not stored in ordinary pagination checkpoints. Until a
 // scoped export freezes its complete parent set, recovery must enumerate its
 // ancestors from the beginning rather than only the last page of their records.
-func (c *Connector) resetExportParentPagination() {
+// The same holds for ordinary fan-out children: captures reset every
+// extraction, so resuming a parent at its last acked page would fetch
+// children for that page's parents alone and silently drop the rest.
+func (c *Connector) resetParentPagination() {
 	byName := map[string]manifest.Resource{}
 	for _, res := range c.manifest.Resources {
 		byName[res.Name] = res
 	}
 	for _, res := range c.filteredResources(c.manifest.Resources) {
-		if res.Export == nil {
+		if res.Parent == nil {
 			continue
 		}
 		for parent := res.Parent; parent != nil; parent = byName[parent.Resource].Parent {

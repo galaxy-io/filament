@@ -8,6 +8,7 @@ import (
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
+	object "github.com/galaxy-io/filament/connectors/object/internal"
 )
 
 // Write encodes a batch and hands it to the resource's resumable stream.
@@ -37,7 +38,7 @@ func (s *Sink) Write(ctx context.Context, batch *arrowbatch.Batch) (filament.Wri
 	encoded, encodedCRC, err := resourceEncoder.encoder.EncodeBatch(scratch, rows)
 	if err != nil {
 		session.releaseEncodedBuffer(scratch)
-		return filament.WriteReceipt{}, fmt.Errorf("gcs sink: encode %s: %w", batch.Resource, err)
+		return filament.WriteReceipt{}, fmt.Errorf("gcs sink: encode %s: %w", batch.Resource, object.ResourceScoped(err))
 	}
 	encodedBytes := len(encoded)
 	// Append consumes the encoded buffer once it is called. A successful return
@@ -59,20 +60,31 @@ func (s *Sink) beginApply(resource string) (*uploadSession, string, string, erro
 	if s.state != stateOpen || s.session == nil {
 		return nil, "", "", fmt.Errorf("gcs sink: write requires an open run")
 	}
+	if s.isolation.Aborted(resource) {
+		return nil, "", "", fmt.Errorf("gcs sink: write %s: %w", resource, object.ErrResourceAborted)
+	}
 	key, err := s.layout.Object(resource, 0)
 	if err != nil {
-		return nil, "", "", fmt.Errorf("gcs sink: %w", err)
+		return nil, "", "", fmt.Errorf("gcs sink: %w", object.ResourceScoped(err))
 	}
 	s.applyWG.Add(1)
 	return s.session, s.bucket, key, nil
 }
 
 // Apply validates the batch against the run's write policy, then streams it.
-func (s *Sink) Apply(ctx context.Context, batch *arrowbatch.Batch, opts filament.ApplyOptions) (filament.WriteReceipt, error) {
+// Under isolation a failure confined to the batch's resource is returned as a
+// *filament.ResourceError and leaves the session usable for the others.
+func (s *Sink) Apply(ctx context.Context, batch *arrowbatch.Batch, opts filament.ApplyOptions) (receipt filament.WriteReceipt, result error) {
+	if isolation := s.currentIsolation(); isolation != nil {
+		defer func() { result = isolation.Settle(batch.Resource, result, object.IsResourceScoped) }()
+		if err := isolation.CheckApply(batch.Resource); err != nil {
+			return filament.WriteReceipt{}, err
+		}
+	}
 	switch opts.Policy.Capability.Mode {
 	case filament.WriteAppend, filament.WriteReplace:
 		if err := opts.Policy.ValidateBatch(batch.Resource, batch); err != nil {
-			return filament.WriteReceipt{}, fmt.Errorf("gcs sink: %w", err)
+			return filament.WriteReceipt{}, fmt.Errorf("gcs sink: %w", object.ResourceScoped(err))
 		}
 		return s.Write(ctx, batch)
 	default:

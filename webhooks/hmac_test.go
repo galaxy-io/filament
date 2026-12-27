@@ -144,6 +144,37 @@ func TestHMACRejectsStaleTimestamp(t *testing.T) {
 	}
 }
 
+// Linear signs the raw body and carries its send time as webhookTimestamp,
+// Unix milliseconds, inside it. Its SDK rejects a body more than a minute old.
+// https://linear.app/developers/webhooks
+func TestHMACBodyTimestampMillis(t *testing.T) {
+	v := mustHMAC(t, `{"signature":{"header":"Linear-Signature"},"timestamp":{"body":"webhookTimestamp","format":"unix_ms","tolerance_seconds":60},"delivery_id":{"header":"Linear-Delivery"}}`)
+	sent := time.UnixMilli(1_765_843_200_123)
+	key := []byte("lin_wh_secret")
+	signedBody := func(body string) http.Header {
+		return http.Header{
+			"Linear-Signature": {hex.EncodeToString(sign(sha256.New, key, []byte(body)))},
+			"Linear-Delivery":  {"234d1a4e-b617-4388-90fe-adc3633d6b72"},
+		}
+	}
+	body := `{"action":"create","type":"Issue","data":{"id":"i1"},"webhookTimestamp":1765843200123}`
+	if id, err := v.Verify(signedBody(body), []byte(body), [][]byte{key}, sent.Add(59*time.Second)); err != nil || id != "234d1a4e-b617-4388-90fe-adc3633d6b72" {
+		t.Fatalf("Verify = %q, %v", id, err)
+	}
+	if _, err := v.Verify(signedBody(body), []byte(body), [][]byte{key}, sent.Add(61*time.Second)); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("stale delivery verified: %v", err)
+	}
+	for name, body := range map[string]string{
+		"missing":    `{"action":"create","type":"Issue","data":{"id":"i1"}}`,
+		"seconds":    `{"action":"create","type":"Issue","data":{"id":"i1"},"webhookTimestamp":1765843200}`,
+		"fractional": `{"action":"create","type":"Issue","data":{"id":"i1"},"webhookTimestamp":1765843200123.5}`,
+	} {
+		if _, err := v.Verify(signedBody(body), []byte(body), [][]byte{key}, sent); !errors.Is(err, ErrUnauthorized) {
+			t.Errorf("%s timestamp verified: %v", name, err)
+		}
+	}
+}
+
 // The HMAC profile expresses Filament's own signing scheme, so a provider
 // with the same shape needs no code.
 func TestHMACMatchesGenericHMAC(t *testing.T) {
@@ -201,6 +232,7 @@ func TestHMACRejectsInvalidParams(t *testing.T) {
 		"unknown field":            `{"signature":{"header":"X-Sig"},"delivery_id":{"header":"X-Id"},"extra":true}`,
 		"unsigned timestamp":       `{"signature":{"header":"X-Sig"},"timestamp":{"header":"X-Ts"},"delivery_id":{"header":"X-Id"}}`,
 		"unknown timestamp format": `{"signature":{"header":"X-Sig"},"timestamp":{"header":"X-Ts","format":"rfc3339"},"delivery_id":{"header":"X-Id"}}`,
+		"two timestamp sources":    `{"signature":{"header":"X-Sig"},"timestamp":{"header":"X-Ts","body":"ts"},"signed":"{timestamp}.{body}","delivery_id":{"header":"X-Id"}}`,
 		"query delivery id":        `{"signature":{"header":"X-Sig"},"delivery_id":{"query":"id"}}`,
 	} {
 		if _, err := BuildVerifier(HMAC, json.RawMessage(params)); err == nil {

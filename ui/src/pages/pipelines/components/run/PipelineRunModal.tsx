@@ -3,6 +3,7 @@ import { type FC, useCallback, useState } from "react";
 import { CaretRightIcon, PlayIcon } from "@phosphor-icons/react";
 
 import Button, { ButtonVariant } from "@galaxy-io/dls/buttons/Button";
+import { useOverlaySession } from "@galaxy-io/dls/hooks/useOverlaySession";
 import Icon, { IconVariant, IconWeight } from "@galaxy-io/dls/icons/Icon";
 import ErrorLayout from "@galaxy-io/dls/layout/ErrorLayout";
 import Flex, { AlignItems, FlexDirection, JustifyContent } from "@galaxy-io/dls/layout/Flex";
@@ -20,6 +21,7 @@ import {
   PIPELINE_RUN_MODAL_RESOURCES_CARET_SIZE,
   PIPELINE_RUN_MODAL_TITLE_ICON_SIZE,
 } from "@/pages/pipelines/components/run/constants";
+import PipelineContinuityDialog from "@/pages/pipelines/components/run/PipelineContinuityDialog";
 import PipelineRunModalResourcesPane from "@/pages/pipelines/components/run/PipelineRunModalResourcesPane";
 import PipelineRunModalSectionChip from "@/pages/pipelines/components/run/PipelineRunModalSectionChip";
 import type {
@@ -48,7 +50,6 @@ import { createGetConnectionInput, useGetConnectionQuery } from "@/api/queries/c
 import { createGetPipelineInput, useGetPipelineQuery } from "@/api/queries/pipelines";
 
 import { useOverlayRecord } from "@/hooks/useOverlayRecord";
-import { useOverlaySession } from "@/hooks/useOverlaySession";
 
 import { IS_DEBUG } from "@/constants";
 
@@ -76,7 +77,7 @@ const PipelineRunModalContent: FC<PipelineRunModalContentProps> = ({
   onClose,
 }) => {
   const navigate = useFilamentNavigate();
-  const { startRun, isRunning } = usePipelineRun();
+  const { startRun, isRunning, needsNewStream, startNewStream, cancelNewStream } = usePipelineRun();
   const { workerConfiguration, currentVersion } = pipeline;
   const resources = getPipelineResources(currentVersion);
   const { sourceId, sinkIds } = mapVersionNodesToFlowEndpoints(currentVersion?.graph?.nodes ?? []);
@@ -255,6 +256,11 @@ const PipelineRunModalContent: FC<PipelineRunModalContentProps> = ({
           />
         </Widget>
       </Flex>
+      <PipelineContinuityDialog
+        isOpen={needsNewStream}
+        onConfirm={startNewStream}
+        onClose={cancelNewStream}
+      />
     </Modal>
   );
 };

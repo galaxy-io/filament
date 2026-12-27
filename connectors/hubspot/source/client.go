@@ -68,7 +68,7 @@ func (c *client) request(ctx context.Context, resource, method, path string, inp
 		}
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			if err := json.Unmarshal(data, output); err != nil {
-				return fmt.Errorf("decode response: %w", err)
+				return resourceScoped(fmt.Errorf("decode response: %w", err))
 			}
 			return nil
 		}

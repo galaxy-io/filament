@@ -39,9 +39,6 @@ data:
   # Alchemy
   {{- with .Values.alchemy.serverUrl | default .Values.galaxy.productUrls.alchemy }}
   GALAXY_ALCHEMY_SERVER_URL: {{ . | quote }}
-  {{- if $.Values.auth.enabled }}
-  AUTH_PROVIDER: {{ $.Values.auth.type | quote }}
-  {{- end }}
   {{- with $.Values.alchemy.batchMaxBytes }}
   ALCHEMY_BATCH_MAX_BYTES: {{ . | int64 | quote }}
   {{- end }}

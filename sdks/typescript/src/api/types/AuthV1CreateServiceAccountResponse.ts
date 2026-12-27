@@ -3,7 +3,7 @@
 import type * as Filament from "../index.js";
 
 /**
- * CreateServiceAccountResponse returns client_secret exactly once. Filament
+ * CreateServiceAccountResponse returns client_secret exactly once. The app
  *  does not persist it and Zitadel cannot retrieve it again.
  */
 export interface AuthV1CreateServiceAccountResponse {

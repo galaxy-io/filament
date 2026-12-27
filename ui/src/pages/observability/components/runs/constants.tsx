@@ -10,7 +10,7 @@ import {
   PIPELINE_RUN_EXECUTED_STATUSES,
   PIPELINE_RUN_STATUS_TO_LABEL_MAP,
 } from "@/components/runs/constants";
-import PipelineRunStatusSwatch from "@/components/runs/PipelineRunStatusSwatch";
+import PipelineRunStatusBeacon from "@/components/runs/PipelineRunStatusBeacon";
 
 import { ObservabilityRunsView } from "@/pages/observability/types";
 
@@ -42,14 +42,14 @@ export const OBSERVABILITY_RUNS_STATUS_OPTIONS: SelectOption[] = PIPELINE_RUN_EX
   (status) => ({
     id: String(status),
     label: PIPELINE_RUN_STATUS_TO_LABEL_MAP[status],
-    leading: <PipelineRunStatusSwatch status={status} />,
+    leading: <PipelineRunStatusBeacon status={status} isStatic />,
   }),
 );
 
 export const OBSERVABILITY_RUNS_UPCOMING_STATUS_OPTIONS: SelectOption[] = [
   {
     ...OBSERVABILITY_RUNS_SCHEDULED_STATUS_OPTION,
-    leading: <PipelineRunStatusSwatch status={RunStatus.SCHEDULED} />,
+    leading: <PipelineRunStatusBeacon status={RunStatus.SCHEDULED} />,
   },
 ];
 

@@ -13,14 +13,14 @@ import (
 	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
-	"github.com/apache/arrow-go/v18/arrow/array"
-	"github.com/apache/arrow-go/v18/arrow/memory"
 	gosnowflake "github.com/snowflakedb/gosnowflake/v2"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/connectors/internal/encoder"
 	parquetencoder "github.com/galaxy-io/filament/connectors/internal/parquet"
+	"github.com/galaxy-io/filament/internal/sinkstate"
+	"github.com/galaxy-io/filament/internal/sqlfold"
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
@@ -28,12 +28,22 @@ var encodedCRCTable = crc32.MakeTable(crc32.Castagnoli)
 
 // Apply validates a batch and routes append/replace directly into the target;
 // key-based modes fold through a session-local table first.
-func (s *Sink) Apply(ctx context.Context, batch *arrowbatch.Batch, opts filament.ApplyOptions) (filament.WriteReceipt, error) {
+func (s *Sink) Apply(ctx context.Context, batch *arrowbatch.Batch, opts filament.ApplyOptions) (receipt filament.WriteReceipt, result error) {
 	if s.db == nil {
 		return filament.WriteReceipt{}, fmt.Errorf("snowflake sink: write before open")
 	}
 	if batch == nil || batch.Rows() == nil {
 		return filament.WriteReceipt{}, fmt.Errorf("snowflake sink: write requires a record batch")
+	}
+	if s.isolate {
+		if err := s.lifecycle.CheckApplyResource(batch.Resource); err != nil {
+			return filament.WriteReceipt{}, err
+		}
+		defer func() {
+			if result != nil {
+				receipt, result = filament.WriteReceipt{}, s.settleApply(batch.Resource, result)
+			}
+		}()
 	}
 	table, ok := s.tables[batch.Resource]
 	if !ok {
@@ -43,12 +53,8 @@ func (s *Sink) Apply(ctx context.Context, batch *arrowbatch.Batch, opts filament
 	if expected := s.modeFor(batch.Resource); expected != "" && mode != expected {
 		return filament.WriteReceipt{}, fmt.Errorf("snowflake sink: apply policy %q does not match resource policy %q", mode, expected)
 	}
-	policy := opts.Policy
-	if mode == filament.WriteReplace {
-		policy.Capability.AcceptsOps = []filament.Operation{filament.OpInsert}
-	}
-	if err := policy.ValidateBatch(batch.Resource, batch); err != nil {
-		return filament.WriteReceipt{}, fmt.Errorf("snowflake sink: %w", err)
+	if err := sinkstate.ValidateBatch(s.Name(), opts.Policy, batch, s.isolate); err != nil {
+		return filament.WriteReceipt{}, err
 	}
 	switch mode {
 	case filament.WriteAppend, filament.WriteReplace:
@@ -90,7 +96,7 @@ func (s *Sink) write(ctx context.Context, table tableDefinition, batch *arrowbat
 		return filament.WriteReceipt{}, fmt.Errorf("snowflake sink: stage %s seq %d: %w", batch.Resource, batch.Seq, err)
 	}
 
-	if err := copyParquet(ctx, conn, table, table.qualified, directory, file, batch.NumRows(), false); err != nil {
+	if err := onDestination(copyParquet(ctx, conn, table, table.qualified, directory, file, batch.NumRows(), false)); err != nil {
 		return filament.WriteReceipt{}, fmt.Errorf("snowflake sink: load %s seq %d: %w", batch.Resource, batch.Seq, err)
 	}
 	return s.receiptWithCRC(batch, int64(len(parquet)), writeCRC, encodedCRC), nil
@@ -104,6 +110,11 @@ func (s *Sink) writeFold(ctx context.Context, table tableDefinition, batch *arro
 		return s.receipt(batch, 0, encodedCRC), nil
 	}
 
+	if batch.HasPartialUpdates() {
+		name := sqlfold.BatchMaskName(batch)
+		table.mask = internalColumn{name: name, identifier: quoteIdent(name)}
+		table.createTempSQL = createTempTableSQL(table)
+	}
 	rows := foldRecord(table, batch)
 	defer rows.Release()
 	parquet, err := encodeParquet(rows)
@@ -128,15 +139,43 @@ func (s *Sink) writeFold(ctx context.Context, table tableDefinition, batch *arro
 		return filament.WriteReceipt{}, fmt.Errorf("snowflake sink: stage fold %s seq %d: %w", batch.Resource, batch.Seq, err)
 	}
 
+	resolved := table.resolved
+	if batch.HasPartialUpdates() {
+		// Snowflake DDL commits an active transaction. Prepare both stages first.
+		if _, err := conn.ExecContext(ctx, "CREATE OR REPLACE TEMPORARY TABLE "+resolved+" LIKE "+table.temporary); err != nil {
+			return filament.WriteReceipt{}, err
+		}
+	}
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return filament.WriteReceipt{}, fmt.Errorf("snowflake sink: begin fold %s seq %d: %w", batch.Resource, batch.Seq, err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := copyParquet(ctx, tx, table, table.temporary, directory, file, batch.NumRows(), true); err != nil {
+	if err := onLoad(copyParquet(ctx, tx, table, table.temporary, directory, file, batch.NumRows(), true)); err != nil {
 		return filament.WriteReceipt{}, fmt.Errorf("snowflake sink: load fold %s seq %d: %w", batch.Resource, batch.Seq, err)
 	}
+	if batch.HasPartialUpdates() {
+		plan := sqlfold.Plan{Stage: table.temporary, Target: table.qualified, Op: table.operation.identifier, Ord: table.ordinal.identifier, Mask: table.mask.identifier, Keys: table.keys}
+		for _, col := range table.columns {
+			plan.Columns = append(plan.Columns, col.identifier)
+		}
+		plan.Fields.Add(batch)
+		//nolint:gosec // The stage name and fold query use quoted identifiers. Row values stay in the stage.
+		if _, err := tx.ExecContext(ctx, "INSERT INTO "+resolved+" "+plan.Query()); err != nil {
+			return filament.WriteReceipt{}, fmt.Errorf("snowflake resolve %s: %w", batch.Resource, err)
+		}
+		var invalid int64
+		if err := tx.QueryRowContext(ctx, plan.Check(resolved)).Scan(&invalid); err != nil {
+			return filament.WriteReceipt{}, err
+		}
+		if invalid != 0 {
+			return filament.WriteReceipt{}, fmt.Errorf("snowflake %s: %w", batch.Resource, sqlfold.ErrBase)
+		}
+		table.temporary = resolved
+		table.mergeSQL = mergeTableSQL(table)
+	}
 	if _, err := tx.ExecContext(ctx, table.mergeSQL); err != nil {
+		err = onDestination(err)
 		return filament.WriteReceipt{}, fmt.Errorf("snowflake sink: merge %s seq %d: %w", batch.Resource, batch.Seq, err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -146,31 +185,7 @@ func (s *Sink) writeFold(ctx context.Context, table tableDefinition, batch *arro
 }
 
 func foldRecord(table tableDefinition, batch *arrowbatch.Batch) arrow.RecordBatch {
-	n := batch.NumRows()
-	operationBuilder := array.NewInt16Builder(memory.DefaultAllocator)
-	defer operationBuilder.Release()
-	ordinalBuilder := array.NewInt64Builder(memory.DefaultAllocator)
-	defer ordinalBuilder.Release()
-	operationBuilder.Reserve(n)
-	ordinalBuilder.Reserve(n)
-	for i := range n {
-		operationBuilder.Append(int16(batch.Op(i)))
-		ordinalBuilder.Append(int64(i))
-	}
-	operations := operationBuilder.NewArray()
-	defer operations.Release()
-	ordinals := ordinalBuilder.NewArray()
-	defer ordinals.Release()
-
-	base := batch.Rows()
-	fields := append(base.Schema().Fields(),
-		arrow.Field{Name: table.operation.name, Type: arrow.PrimitiveTypes.Int16},
-		arrow.Field{Name: table.ordinal.name, Type: arrow.PrimitiveTypes.Int64},
-	)
-	metadata := base.Schema().Metadata()
-	schema := arrow.NewSchema(fields, &metadata)
-	columns := append(append([]arrow.Array(nil), base.Columns()...), operations, ordinals)
-	return array.NewRecordBatch(schema, columns, int64(n))
+	return sqlfold.Record(batch, table.operation.name, table.ordinal.name, table.mask.name)
 }
 
 func encodeParquet(rows arrow.RecordBatch) ([]byte, error) {
@@ -187,11 +202,15 @@ func encodeParquet(rows arrow.RecordBatch) ([]byte, error) {
 }
 
 func stagedFile(table tableDefinition, run filament.RunID, part int, seq uint64) (directory, file string) {
+	return stageDirectory(table, run), fmt.Sprintf("part-%06d-seq-%020d.parquet", part, seq)
+}
+
+// stageDirectory is the user-stage directory holding one table's files for
+// one run. No other table or run stages files under it.
+func stageDirectory(table tableDefinition, run filament.RunID) string {
 	tableHash := sha256.Sum256([]byte(table.qualified))
 	runHash := sha256.Sum256([]byte(run))
-	directory = fmt.Sprintf("@~/filament/%x/%x/", tableHash[:8], runHash[:8])
-	file = fmt.Sprintf("part-%06d-seq-%020d.parquet", part, seq)
-	return directory, file
+	return fmt.Sprintf("@~/filament/%x/%x/", tableHash[:8], runHash[:8])
 }
 
 func putParquet(ctx context.Context, conn *sql.Conn, directory, file string, payload []byte) error {
@@ -251,6 +270,10 @@ func copyParquet(
 		)
 	}
 
+	if includeInternal && table.mask.name != "" {
+		targets = append(targets, table.mask.identifier)
+		values = append(values, "$1:"+table.mask.identifier+"::TEXT")
+	}
 	//nolint:gosec // identifiers are quoted; types and stage paths are generated internally.
 	statement := "COPY INTO " + destination + " (" + strings.Join(targets, ", ") + ")" +
 		" FROM (SELECT " + strings.Join(values, ", ") + " FROM " + directory + ")" +

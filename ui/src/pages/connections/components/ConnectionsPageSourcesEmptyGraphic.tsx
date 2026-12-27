@@ -14,9 +14,9 @@ import { useConnectorFamilies } from "@/components/connections/hooks/useConnecto
 import EmptyGraphic from "@/components/EmptyGraphic";
 import EmptyGraphicGhostTile from "@/components/EmptyGraphicGhostTile";
 
-const SOURCES_EMPTY_SLOT_COLUMN_COUNT = 9;
-const SOURCES_EMPTY_SLOT_COUNT = 27;
-const SOURCES_EMPTY_SLOT_LIVE_INDEX = (SOURCES_EMPTY_SLOT_COUNT - 1) / 2;
+const SOURCES_EMPTY_SLOT_COLUMN_COUNT = 10;
+const SOURCES_EMPTY_SLOT_COUNT = 40;
+const SOURCES_EMPTY_SLOT_LIVE_INDEX = 14;
 const SOURCES_EMPTY_SLOT_SIZE = 44;
 const SOURCES_EMPTY_SLOT_PULSE_DURATION = "3s";
 
@@ -25,10 +25,8 @@ const SOURCES_EMPTY_SLOTS = Array.from({ length: SOURCES_EMPTY_SLOT_COUNT }, (_,
 const SlotsWrapper = styled.div`
   display: grid;
   grid-template-columns: repeat(${SOURCES_EMPTY_SLOT_COLUMN_COUNT}, ${SOURCES_EMPTY_SLOT_SIZE}px);
-  gap: ${t.space[12]};
-
-  mask-image: linear-gradient(180deg, black 55%, transparent 110%);
-  -webkit-mask-image: linear-gradient(180deg, black 55%, transparent 110%);
+  justify-content: space-between;
+  row-gap: ${t.space[12]};
 `;
 
 const Slot = styled.div<{ $isLive: boolean; $isFilled: boolean }>`

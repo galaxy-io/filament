@@ -7,6 +7,11 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/galaxy-io/latchkey"
+	latchkeyv1 "github.com/galaxy-io/latchkey/api/latchkey/v1"
+	"github.com/galaxy-io/latchkey/latchkeytest"
+	access "github.com/galaxy-io/modules/latchkey"
+
 	"github.com/galaxy-io/filament"
 	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
 	"github.com/galaxy-io/filament/datastore/sqlite"
@@ -292,5 +297,128 @@ func TestWebhookEndpointsReconcileWithConnectorSpec(t *testing.T) {
 	}
 	if got.Msg.GetEndpoint().GetVerifier() != webhooks.StandardWebhooks || !load().Ingress.IsZero() {
 		t.Fatalf("read endpoint = %+v", got.Msg.GetEndpoint())
+	}
+}
+
+// boundWebhookEndpoint is a server checking against real Latchkey, with a
+// webhook source connection whose endpoint is bound to pipeline-one. acme is
+// provisioned, and alice holds nothing on pipeline-one.
+func boundWebhookEndpoint(t *testing.T) (*Server, *latchkeytest.Engine, *sqlite.Store, string, int64) {
+	t.Helper()
+	store := sqlite.NewMemory()
+	t.Cleanup(func() { _ = store.Close() })
+	secrets, err := secretsqlite.New(store.DB(), "test", make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources := registry.NewSources()
+	sources.Register("toggled-webhooks", func() filament.Source { return &toggledWebhookSource{} })
+	reg, err := NewLatchkeyRegistration("0.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := latchkeytest.NewEngine(t, reg)
+	ic, err := reg.Interceptor(latchkey.ModeEmbedded, engine, access.Caller, LatchkeyOptions(store)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := New(worker.Local(sources, registry.NewSinks()), store, nil, nil, WithSecrets(secrets), WithLatchkey(ic))
+
+	ctx := context.Background()
+	sourceID := createToggledConnection(t, api, true)
+	if _, err := store.CreatePipeline(ctx, &ingestionv1.Pipeline{Id: "pipeline-one", TenantId: string(filament.DefaultTenantID), Name: "pipeline"}); err != nil {
+		t.Fatal(err)
+	}
+	version, err := store.CreatePipelineVersion(ctx, filament.DefaultTenantID, "pipeline-one", &ingestionv1.PipelineVersion{Graph: &ingestionv1.PipelineGraph{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutation := webhooks.EndpointMutation{
+		Tenant: filament.DefaultTenantID, SourceID: sourceID, Verifier: webhooks.StandardWebhooks,
+		PipelineID: "pipeline-one", RouteKey: "route/src/snk/continuous", SecretRefs: []string{"key"},
+		Resources: []string{"events_webhook"}, Enabled: true, ExpectedPipelineVersionID: version.Id,
+	}
+	mutation.ApplyDefaults()
+	bound, err := store.PutWebhookEndpoint(ctx, mutation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The handler is called directly, past the interceptor, so the only check
+	// is the handler's own. A grant on another pipeline provisions acme.
+	engine.Grant(t, "acme", "user:alice", pipelineKind, latchkeyv1.Action_ACTION_UPDATE, "pipeline-two")
+	return api, engine, store, sourceID, bound.Revision
+}
+
+// unbindAsAlice saves the endpoint bound to nothing.
+func unbindAsAlice(t *testing.T, api *Server, sourceID string, revision int64) error {
+	t.Helper()
+	_, err := api.PutWebhookEndpoint(asAlice(t), connect.NewRequest(&ingestionv1.PutWebhookEndpointRequest{
+		Endpoint: &ingestionv1.WebhookEndpointConfig{SourceConnectionId: sourceID}, ExpectedRevision: revision,
+	}))
+	return err
+}
+
+// "Moving an endpoint off a pipeline removes its binding, so it needs Update
+// on that pipeline too." The annotation reads only the request, so the
+// handler checks the stored binding.
+func TestPutWebhookEndpointMovingOffAPipelineNeedsUpdate(t *testing.T) {
+	api, engine, _, sourceID, revision := boundWebhookEndpoint(t)
+	if err := unbindAsAlice(t, api, sourceID, revision); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("unbinding pipeline-one without update on it: %v, want permission denied", err)
+	}
+	engine.Grant(t, "acme", "user:alice", pipelineKind, latchkeyv1.Action_ACTION_UPDATE, "pipeline-one")
+	if err := unbindAsAlice(t, api, sourceID, revision); err != nil {
+		t.Fatalf("unbinding pipeline-one with update on it: %v", err)
+	}
+}
+
+// A binding to a deleted pipeline delivers nothing, so moving the endpoint
+// off it needs no grant on that pipeline.
+func TestPutWebhookEndpointMovingOffADeletedPipeline(t *testing.T) {
+	api, _, store, sourceID, revision := boundWebhookEndpoint(t)
+	if err := store.DeletePipeline(context.Background(), filament.DefaultTenantID, "pipeline-one"); err != nil {
+		t.Fatal(err)
+	}
+	if err := unbindAsAlice(t, api, sourceID, revision); err != nil {
+		t.Fatalf("unbinding deleted pipeline-one: %v", err)
+	}
+}
+
+// turnWebhooksOffAsAlice saves the connection with webhook ingestion off.
+func turnWebhooksOffAsAlice(t *testing.T, api *Server, sourceID string) error {
+	t.Helper()
+	got, err := api.GetConnection(asAlice(t), connect.NewRequest(&ingestionv1.GetConnectionRequest{Id: sourceID}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection := got.Msg.GetConnection()
+	connection.Config = configStruct(t, map[string]any{"ingestion": filament.IngestionAPI})
+	_, err = api.UpdateConnection(asAlice(t), connect.NewRequest(&ingestionv1.UpdateConnectionRequest{Connection: connection}))
+	return err
+}
+
+// "UpdateConnection that turns webhook ingestion off disables the source's
+// endpoint, so when it is bound to a pipeline it also needs update on that
+// pipeline." A refusal saves neither the connection nor the endpoint.
+func TestTurningWebhooksOffABoundPipelineNeedsUpdate(t *testing.T) {
+	api, engine, store, sourceID, _ := boundWebhookEndpoint(t)
+	ctx := context.Background()
+	if err := turnWebhooksOffAsAlice(t, api, sourceID); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("turning webhooks off without update on pipeline-one: %v, want permission denied", err)
+	}
+	endpoint, err := store.LoadWebhookEndpointForTenant(ctx, filament.DefaultTenantID, sourceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := store.LoadConnection(ctx, filament.DefaultTenantID, sourceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !endpoint.Enabled || stored.Config["ingestion"] != filament.IngestionBoth {
+		t.Fatalf("after the refusal: endpoint enabled %v, ingestion %v, want both unchanged", endpoint.Enabled, stored.Config["ingestion"])
+	}
+	engine.Grant(t, "acme", "user:alice", pipelineKind, latchkeyv1.Action_ACTION_UPDATE, "pipeline-one")
+	if err := turnWebhooksOffAsAlice(t, api, sourceID); err != nil {
+		t.Fatalf("turning webhooks off with update on pipeline-one: %v", err)
 	}
 }

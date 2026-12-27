@@ -18,9 +18,9 @@ Bundled HTTP connectors are discovered from the embedded `manifests` directory.
 Directories and registry keys identify the upstream API version the manifest
 uses. They are not Filament connector revisions or YAML grammar versions.
 Adding a connector or supporting another API version requires no Go registration
-or provider-specific constructor:
+or provider-specific constructor.
 
-```text
+```text Output
 connectors/http/manifests/
   github/
     registry.json
@@ -30,9 +30,9 @@ connectors/http/manifests/
     v2/manifest.yaml
 ```
 
-For example, GitHub's registry matches the manifest's `api_version: "2022-11-28"`:
+For example, GitHub's registry matches the manifest's `api_version: "2022-11-28"`.
 
-```json
+```json JSON
 {
   "schema_version": 1,
   "name": "github",
@@ -44,14 +44,14 @@ For example, GitHub's registry matches the manifest's `api_version: "2022-11-28"
 ```
 
 Use lowercase connector names matching their directory and YAML `name`.
-Use the provider's API version identifier exactly: for example `v2`, `3.0`,
+Use the provider's API version identifier exactly, for example `v2`, `3.0`,
 `2022-11-28`, or `2026-07-29.dahlia`. Identifiers must start with an ASCII letter
 or digit and contain only ASCII letters, digits, dots, underscores, or hyphens.
 Every listed version must contain `manifest.yaml`, its YAML `api_version` must
 match that version, and every version directory must be listed in the registry.
 `default_version` must name a listed entry. For manifests without an API version,
 use the reserved directory and registry key `unversioned` and omit YAML
-`api_version`; do not invent a vendor `v1`.
+`api_version`. Do not invent a vendor `v1`.
 
 Preview status is per API version. Set `is_preview` to `true` for new
 connectors. Display names, descriptions, logos, configuration, and API
@@ -64,34 +64,34 @@ The catalog exposes keys such as `github@2022-11-28`, `attio@v2`, and
 alongside explicit API versions in catalog listings for existing CLI configurations.
 The connection creation API stores the selected concrete key even when given a
 bare name. Reapplying a local document with a bare connector name preserves an
-existing connection's pin. Previously stored bare names still follow the default;
-pin them before changing it when their API selection must remain unchanged.
+existing connection's pin. Previously stored bare names still follow the default.
+Pin them before changing it when their API selection must remain unchanged.
 
 A new directory means support for another upstream API version. Manifest fixes
-or added resources for the same API stay in that API's directory; do not invent
+or added resources for the same API stay in that API's directory. Do not invent
 an API version for a Filament-side change. Such changes still need compatibility
 review because an API pin does not freeze the manifest contents. YAML `version: 1`
 remains the grammar version, and registry `schema_version: 1` remains the JSON
 format version. Neither changes when another upstream API version is added.
-Moving a pipeline between API versions may require checkpoint migration or reset;
-registration does not migrate state. Upgrade workers before creating connections
+Moving a pipeline between API versions may require checkpoint migration or reset.
+Registration does not migrate state. Upgrade workers before creating connections
 with versioned keys that older workers cannot resolve.
 
 ## Load a private catalog at startup
 
 Set `HTTP_MANIFESTS_DIR` to a directory on the worker's filesystem to load
-private manifests without rebuilding the binary. Every worker needs it: the
+private manifests without rebuilding the binary. Every worker needs it. The
 persistent worker that answers connector calls and the workers that execute
 runs.
 
-```sh
+```sh Terminal
 HTTP_MANIFESTS_DIR=/etc/filament/manifests ./worker -serve
 ```
 
 The directory contains connector folders directly, using the same registry and
-API-version layout as bundled manifests:
+API-version layout as bundled manifests.
 
-```text
+```text Output
 /etc/filament/manifests/
   internal_crm/
     registry.json
@@ -105,7 +105,7 @@ including `filament up` and direct runs. When using a remote CLI context, config
 the directory on the deployment rather than on the CLI machine.
 
 Private catalogs can add connectors and API versions and change default aliases.
-They cannot replace an existing concrete registration: a private
+They cannot replace an existing concrete registration. A private
 `github@2022-11-28` colliding with the bundled version fails startup. Adding a new
 API version and selecting it as the default leaves existing version pins intact.
 For a customized implementation of an existing API version, use a distinct
@@ -113,21 +113,21 @@ connector name, such as `internal_github`, and create connections explicitly for
 that connector. API version identifiers must still match the upstream API.
 
 When unset, only the bundled catalog is used. An explicitly configured missing,
-empty, or invalid directory fails startup. Files are read and validated once;
-restart the process to pick up changes. A bad catalog is not partially registered.
+empty, or invalid directory fails startup. Files are read and validated once.
+Restart the process to pick up changes. A bad catalog is not partially registered.
 The process-wide bundled registry is left unchanged.
 
-In a split deployment, configure the directory on every worker: the persistent
+In a split deployment, configure the directory on every worker. The persistent
 worker and the workers that execute runs. Each must receive the same files. The setting does not copy
-files between machines or mount volumes into worker pods;
-provision the files in each container or filesystem before startup. Private here
-means deployment-local, not tenant-specific: registered sources appear in the
+files between machines or mount volumes into worker pods.
+Provision the files in each container or filesystem before startup. Private here
+means deployment-local, not tenant-specific. Registered sources appear in the
 normal connector catalog for that deployment. Keep credentials in connection
 configuration and secret references rather than embedding them in manifests.
-Treat the directory and startup environment as trusted deployment configuration:
+Treat the directory and startup environment as trusted deployment configuration.
 private manifests control authentication and request destinations. Restrict write
-access to deployment administrators. Private version pins identify an API version;
-they do not freeze private manifest contents across restarts.
+access to deployment administrators. Private version pins identify an API version.
+They do not freeze private manifest contents across restarts.
 
 For a custom Go host, `httpapi.LoadDirectory(path)` returns a private source
 registry. Combine it with `registry.DefaultSources.WithOverrides(private)` and
@@ -135,11 +135,11 @@ pass the result to `app.WithSources` (or the server and runner directly).
 
 ## Start with the basic structure
 
-A manifest has four main parts: connector metadata, user configuration, shared
+A manifest has four main parts. They are connector metadata, user configuration, shared
 connection behavior, and resources. This shortened GitHub-style example shows
-how they fit together:
+how they fit together.
 
-```yaml
+```yaml YAML
 version: 1
 name: github
 display_name: GitHub
@@ -241,15 +241,15 @@ appear before dependent fields.
   `dynamic` block can adjust that limit from response headers using a Unix
   timestamp, seconds from now, or an HTTP date.
 - `rate_limit.responses` defines additional throttling rules. Each requires
-  `status`; optional `header` tests for presence and `header_value` for equality.
+  `status`. Optional `header` tests for presence and `header_value` for equality.
   `body_path` (GJSON) and `body_contains` match a string case-insensitively. All
   conditions in a rule must match. `backoff_seconds` sets the exponential
-  starting delay when `Retry-After` is absent; the longest matching delay wins.
+  starting delay when `Retry-After` is absent. The longest matching delay wins.
 - `timeout_seconds` sets the request timeout and defaults to 60 seconds.
 
 ### Resources
 
-Each resource describes one endpoint:
+Each resource describes one endpoint.
 
 - `path` is the URL path. Placeholders such as `{organization}` are filled from
   `params`, using connection config or values captured from a parent resource.
@@ -262,13 +262,16 @@ Each resource describes one endpoint:
 - `body` describes JSON, form, multipart, raw, or empty request bodies. Linear
   uses this support for GraphQL requests.
 
-Choose the pagination style that matches the API:
+Choose the pagination style that matches the API.
 
 - `link: <rel>` (RFC 5988 headers, default rel `next`)
 - `next_url: <path>` (whole-URL envelopes like Django REST Framework)
-- `cursor {response, request: query.X|body.X|header.X, more, null_terminates}`
+- `cursor {response, request: query.X|body.X|header.X, more, null_terminates, stop_on_empty}`.
+  Set `stop_on_empty: true` when the API still returns a cursor on its final,
+  empty page. The walk then stops on a page whose records array is empty.
 - `offset {offset, limit, page_size}` (stops on a short page)
-- `page {number, size, page_size, total_pages, more}`. For JSON bodies, use
+- `page {number, size, page_size, total_pages, more, start}`. Pages count from
+  1. Set `start: 0` for an API whose first page is 0. For JSON bodies, use
   `body.<path>` for both `number` and `size`. Only `query.`, `body.`, and
   `header.` act as prefixes, so a dotted parameter name like `pagination.page`
   stays a query parameter as written.
@@ -300,7 +303,7 @@ another's, such as invoice lines and their invoices, a header created between
 the two reads lands its lines in this sync and itself only in the next one.
 List the line resources in the header's `after` to close that gap.
 
-```yaml
+```yaml YAML
 - name: invoices
   path: /export/invoices
   after: [invoice_items]
@@ -317,7 +320,7 @@ sync of a large account.
 
 ### Incremental
 
-An `incremental` block turns a resource into an incremental read:
+An `incremental` block turns a resource into an incremental read.
 
 - `cursor_field`: the record field carrying the watermark. It must be
   projected.
@@ -333,15 +336,19 @@ An `incremental` block turns a resource into an incremental read:
   RFC3339. The checkpoint keeps the normalized RFC3339 value. Filament rejects a
   layout that renders the same value for every watermark, and a bad initial
   watermark fails at setup.
+- `commit_on_complete: true` saves the watermark only after a paginated read
+  finishes. For a child resource that means after every parent finishes, so a
+  read that fails partway cannot skip a slower parent. It cannot be combined
+  with `emit_as`.
 
 The lower bound remains fixed during one extraction. Filament saves the largest
 cursor value it sees. A missing or invalid cursor fails the run because skipping
 that value could cause later runs to miss records.
 
 For export feeds whose continuation survives between runs, use
-`response_cursor` instead of `cursor_field`:
+`response_cursor` instead of `cursor_field`.
 
-```yaml
+```yaml YAML
 response:
   records: $.data
   pagination:
@@ -364,18 +371,18 @@ a nonempty string token, including the terminal page. `strict: true` applies
 these checks to full reads too. Repeated continuation cycles fail extraction.
 The terminal token is committed after the complete run succeeds, even when no
 rows were returned. Failed runs replay from the previous committed token.
-Tokens are opaque: row comparators, cursor-column selection, and lookback windows
+Tokens are opaque. Row comparators, cursor-column selection, and lookback windows
 are unavailable. Full reads do not seed incremental state. A change to the
 resource contract or non-secret connection configuration starts a fresh export.
 
-A nullable string field can derive a lexical maximum from an array:
+A nullable string field can derive a lexical maximum from an array.
 
-```yaml
+```yaml YAML
 lastEventDate: { path: history, type: string, nullable: true, max_string: date }
 ```
 
 `max_string` names an immediate child property on each array object. Missing,
-null, empty, non-string dates and non-object elements are ignored; an empty or
+null, empty, non-string dates and non-object elements are ignored. An empty or
 missing array produces null. A non-array value fails projection. The original
 array is retained if projected separately, otherwise it remains in `raw`.
 
@@ -389,14 +396,64 @@ For static discovery, `default_resources: [issues, comments]` sets the initial
 selection when creating a pipeline. All resources remain listed and selectable.
 Omit it to select all by default, or use `[]` to select none by default.
 
+### Receive webhooks
+
+Use the top-level `webhook` block to describe how Filament verifies a request
+and recognizes a retry. Declare the row shape and primary key on each
+`mode: webhook` resource. Omit `connection` when every resource reads webhooks.
+
+```yaml YAML
+webhook:
+  verify:
+    profile: hmac
+    params:
+      signature: {header: Framer-Signature, prefix: "sha256="}
+      signed: "{body}{delivery_id}"
+  delivery_id: {header: Framer-Webhook-Submission-Id}
+  deduplicate: {by: delivery_id}
+  setup: Set the form's webhook URL to {{delivery_url:submissions}}.
+
+resources:
+  - name: submissions
+    mode: webhook
+    primary_key: [submission_id]
+    fields:
+      submission_id: {delivery: provider_id, type: string}
+      received_at: {delivery: received_at, type: timestamptz}
+      raw: {path: $, type: json, mode: remainder}
+```
+
+- `verify` selects a verification profile. With `hmac` or
+  `shared_secret_header`, configure a sender ID with `delivery_id: {header: ...}`
+  or `delivery_id: {body: ...}`. Profiles such as `standard_webhooks` read the
+  ID specified by their protocol.
+- `deduplicate: {by: delivery_id}` uses that ID to recognize retries while the
+  original is in the inbox. For a sender without a retry-stable ID, use
+  `deduplicate: {by: none}`. Each accepted request gets a new receipt, so a
+  retry can produce duplicate rows.
+- `deduplicate: {by: body}` suits a sender that has no ID but resends the same
+  bytes. The delivery ID is a SHA-256 of the resource and the body. An
+  identical body sent again while the original is in the inbox is stored once,
+  and a changed body is a new delivery. It takes no `delivery_id` and needs a
+  profile that reads a configurable ID, `hmac` or `shared_secret_header`.
+- `delivery: id` projects Filament's receipt ID. `delivery: provider_id`
+  projects the sender's ID when the endpoint has one, or the body hash with
+  `deduplicate: {by: body}`. `delivery: received_at`
+  projects when Filament accepted the request.
+- A delivery may contain several rows. Every row receives the same delivery
+  metadata, so use a per-record key or a composite key for a batch.
+
+Existing manifests can keep using `webhook.verifier` with the delivery ID
+defined by the profile. That form retains its existing deduplication behavior.
+
 ### Asynchronous exports
 
 Use `mode: export` for a finite read that creates a job, waits for readiness,
-and downloads its result. Export requests live inside `export`; ordinary
+and downloads its result. Export requests live inside `export`. Ordinary
 resource request, response, and pagination defaults do not apply. Connection
 authentication and headers apply to creation and status requests only.
 
-```yaml
+```yaml YAML
 - name: exported_records
   mode: export
   primary_key: [id]
@@ -434,15 +491,15 @@ authentication and headers apply to creation and status requests only.
 
 This example describes a hypothetical API. State values, paths, and file formats
 must match the provider's contract. Start templates accept `config`, `env`,
-`parent`, and `state` (the frozen incremental lower bound);
-status requests and the result URL also accept `job`, populated by captures.
+`parent`, and `state` (the frozen incremental lower bound).
+Status requests and the result URL also accept `job`, populated by captures.
 Captures select nonempty scalar values from the start response or ready status
 response. Unknown or missing job states fail the read.
 
 For APIs that return a file URL before it is ready, capture that URL in `start`
-and replace `wait` with:
+and replace `wait` with.
 
-```yaml
+```yaml YAML
 wait:
   type: download
   pending_statuses: [403]
@@ -450,38 +507,38 @@ wait:
   timeout_seconds: 7200
 ```
 
-Only explicitly listed statuses mean pending; supported choices are 202, 403,
+Only explicitly listed statuses mean pending. Supported choices are 202, 403,
 404, 409, and 425. For example, [Braze documents a 403](https://www.braze.com/docs/api/endpoints/export/user_data/post_users_segment)
 while a segment-export file is being prepared. Do not use that rule on an authenticated API status
 endpoint. Download 429 and 5xx responses use bounded retries. Job polling retries
 transient API failures separately from the pending-job loop. The deadline covers
 creation, polling, downloading, and decoding and remains fixed across recovery.
 
-`result` separates file compression, archive layout, and record encoding:
+`result` separates file compression, archive layout, and record encoding.
 
 | Setting | Values and behavior |
 |---|---|
 | `compression` | `none` (default) or `gzip`. |
 | `archive` | `none` (default), `zip`, or `tar`. ZIP cannot also declare gzip. |
-| `files` | Required for archives. A Go `path.Match` pattern over member names; `*` does not cross `/`. No matching files is an error. |
+| `files` | Required for archives. A Go `path.Match` pattern over member names. `*` does not cross `/`. No matching files is an error. |
 | `format` | Required: `json` (an array), `ndjson` (one object per line), or `csv` (header row and string values). |
 | `records_path` | Optional dot path to an array inside a JSON document. Missing paths fail rather than producing an empty export. |
 | `csv` | Optional CSV dialect with `delimiter`, `header`, `columns`, and `quoting`, described below. |
 | `allowed_hosts` | Required exact download hostnames, without ports or wildcards. Checked on the initial HTTPS URL and every redirect. |
 | `auth` | Only `none` is supported. Downloads never inherit API authentication, connection headers, or cookies. |
-| `max_download_bytes` | Maximum downloaded bytes; default 1 GiB. |
-| `max_uncompressed_bytes` | Maximum decoded bytes across selected ZIP files, or the full gzip/tar stream; default 10 GiB. |
+| `max_download_bytes` | Maximum downloaded bytes. Default 1 GiB. |
+| `max_uncompressed_bytes` | Maximum decoded bytes across selected ZIP files, or the full gzip/tar stream. Default 10 GiB. |
 
 JSON numbers retain their precision. Records are limited to 10 MiB. Archives
 are limited to 10,000 entries and cannot contain links or unsafe file paths.
-ZIP downloads use a temporary file, removed when the read ends; gzip and tar
+ZIP downloads use a temporary file, removed when the read ends. Gzip and tar
 are processed as streams. CSV headers must be nonempty and unique.
 
 CSV defaults to commas, a header row, and standard double-quote handling. A
 `csv` block changes the dialect. This one reads a tab-separated file that has
 no header and never quotes its fields.
 
-```yaml
+```yaml YAML
 result:
   format: csv
   csv:
@@ -501,9 +558,9 @@ short or long row fails the export.
 
 Batch-operation archives can contain envelopes rather than records. Add an
 `envelope` to require operation success and parse a JSON string inside each
-outer object:
+outer object.
 
-```yaml
+```yaml YAML
 result:
   url: '{{ job.download_url }}'
   allowed_hosts: [storage.googleapis.com]
@@ -518,10 +575,10 @@ result:
     records_path: members
 ```
 
-Here each archive member contains an array of operation envelopes; each
+Here each archive member contains an array of operation envelopes. Each
 `response` string must contain a `members` array. An operation error, corrupt
 archive, truncated document, or exceeded limit fails the export. Rows may
-already have reached the destination before that failure; completion is emitted
+already have reached the destination before that failure. Completion is emitted
 only after all selected files validate.
 
 Exports support full and incremental reads, including parent fan-out. Add
@@ -531,9 +588,9 @@ Missing or duplicate keys fail before any jobs are created. `parent.concurrency`
 limits simultaneous jobs (default 5).
 
 For example, add the following settings to the export above, and include a
-`segments` index resource that captures `segment_id`:
+`segments` index resource that captures `segment_id`.
 
-```yaml
+```yaml YAML
 for_each: segments
 parent: {concurrency: 3}
 incremental:
@@ -563,10 +620,10 @@ fields:
 Each parent has its own watermark. The runtime injects the lower bound into
 the start request's query, header, or body using the ordinary `incremental`
 settings. The selected parents, captured values, incremental seed, and lookback
-are frozen before creation. Downloads may be unordered: the candidate
+are frozen before creation. Downloads may be unordered. The candidate
 watermark is the maximum observed cursor, and becomes eligible for the next run
 only after the entire artifact validates and the sink commits. An empty export
-retains its seed. There is no automatically generated upper time bound; verify
+retains its seed. There is no automatically generated upper time bound. Verify
 that the provider's filter and snapshot semantics support this watermark model.
 
 Parent indexes and their ancestors must be finite full reads without incremental
@@ -577,19 +634,19 @@ New scheduled runs enumerate parents again, retaining watermarks for absent
 parents. State is limited to 10,000 historical parent keys and 16 MiB per resource.
 
 Record captures, `parent.since`, dynamic discovery from exports, and discovery
-scope injection into exports are rejected. One export emits one resource; multi-dataset routing,
+scope injection into exports are rejected. One export emits one resource. Multi-dataset routing,
 cloud-storage delivery without an HTTP URL, webhook completion, and automatic
 creation reconciliation are not implemented. Provider catalog manifests do not
 automatically switch to exports when this mode becomes available.
 
 Full-read checkpoints retain the job, deadline, and captured URLs. Interrupted
 reads resume a known job and replay its artifact from the beginning, so recovery
-is at-least-once. A job status request refreshes the download URL on resume; a
+is at-least-once. A job status request refreshes the download URL on resume. A
 403 or 410 download failure can trigger one further refresh. Download-only jobs
 cannot refresh expired URLs. For resources declaring a parent or an incremental
 block, retries replay every selected artifact, including completed jobs. Job
-snapshots are saved within the run separately from committed cross-run watermarks;
-an individual parent's completion does not advance durable progress after a
+snapshots are saved within the run separately from committed cross-run watermarks.
+An individual parent's completion does not advance durable progress after a
 failed run. Existing sink and ingestion-mode recovery policies still apply.
 Plain top-level full exports skip completed jobs on same-run resume. A fresh full
 read creates new jobs. Checkpoint identity binds the export to its manifest,
@@ -598,7 +655,7 @@ request when it is sent, using the validated manifest, saved parent values,
 incremental seed, and lookback together with current runtime credentials and
 environment values. Checkpoints contain neither rendered start requests nor
 deferred request templates. Changes to the manifest or non-secret configuration
-invalidate checkpoint identity; environment values come from the current
+invalidate checkpoint identity. Environment values come from the current
 connector context. Rendered values are never evaluated as another template.
 Jobs with captured identities resume without rebuilding their creation request.
 
@@ -612,7 +669,7 @@ This also applies when a saved attempt is resumed directly. A creation intent
 with an unknown outcome is never renewed or automatically resubmitted.
 
 Scoped exports publish creation intent and changed job captures eagerly.
-Unchanged post-poll snapshots are suppressed; completed jobs are folded into
+Unchanged post-poll snapshots are suppressed. Completed jobs are folded into
 the next identity snapshot or flushed when extraction ends, including on error.
 Snapshots still contain the full parent set, so identity writes can remain
 quadratic in the number of parents. Batching reduces write volume while
@@ -623,13 +680,13 @@ runner: `export.job_created`, `export.job_polled`, and `export.job_ready`.
 Creation is reported only after the required captures validate. Poll reports
 count completed status requests (or artifact availability requests for download
 waiting), with the first report immediate and subsequent reports at most once
-every 30 seconds per job execution. Ready means the artifact is available;
-it does not mean rows have been decoded or the sink has committed. Direct
+every 30 seconds per job execution. Ready means the artifact is available.
+It does not mean rows have been decoded or the sink has committed. Direct
 downloads do not emit a creation event.
 
 Payloads include `correlationId`, cumulative `polls`, `elapsed` (nanoseconds),
 and `resumed`. Correlation IDs are randomly generated for each job execution
-and change on resume; counts and elapsed time restart for that execution.
+and change on resume. Counts and elapsed time restart for that execution.
 Events contain no upstream job IDs, parent values, captures, or signed URLs.
 Readiness is reported once per execution, even if an expired URL requires
 another status request. Events do not replace checkpoints or advance watermarks.
@@ -639,13 +696,13 @@ records and downloaded artifact-body bytes actually read, before decompression
 or archive extraction. This works for chunked responses without `Content-Length`
 and counts nonzero artifact bytes even when there are no records. Counts are
 per artifact and exclude status requests and failed downloads. They describe
-source progress; authoritative sink byte totals still come from `batch.written`.
+source progress. Authoritative sink byte totals still come from `batch.written`.
 
 Creation is attempted once, including when the API returns 202. A creation
 intent is queued before the request, then replaced with the captured job state.
 These pipeline checkpoint markers are asynchronous, so creation and checkpoint
 persistence are not an atomic transaction. A process crash before persistence
-can still lead to duplicate creation; provider idempotency or reconciliation is
+can still lead to duplicate creation. Provider idempotency or reconciliation is
 needed to eliminate that window. If recovery finds a creation intent without a
 job ID, extraction fails and requires upstream reconciliation before a fresh
 read. Signed URLs and captured parent values are sensitive
@@ -660,11 +717,11 @@ The optional `connection.rate_limit.burst` bounds how many requests can start
 immediately when rate-limit capacity is available. Omit it to retain the
 default burst of twice `requests_per_second` (at least one). Set it to `1`
 for steady pacing. The limiter is shared by readers within one connector
-instance, including retries; separate runs do not share a budget.
+instance, including retries. Separate runs do not share a budget.
 
 **Available modes.** Every manifest can run a full read. Incremental reads are
 available only when at least one resource has an `incremental` block, so a
-manifest without one is full-only. The manifest chooses the cursor field; a
+manifest without one is full-only. The manifest chooses the cursor field. A
 pipeline can change only its lookback window.
 
 **Resuming full reads.** Top-level resources checkpoint their pagination cursor
@@ -675,24 +732,25 @@ longer honors falls back to a full read with a warning rather than failing.
 **Incremental child resources.** Children share one watermark per resource
 across all parents. There is no per-parent checkpoint. If parents progress
 at different speeds (say, per-repository issues), a run can advance the
-watermark past rows in slower parents. Set `overlap_seconds` generously to
-re-read the window and let an upsert write mode absorb the duplicates.
+watermark past rows in slower parents. Set `commit_on_complete` to save it only
+after every parent finishes, and set `overlap_seconds` generously to re-read the
+window and let an upsert write mode absorb the duplicates.
 
-**Retries and limits.** Responses are handled by status:
+**Retries and limits.** Responses are handled by status.
 
 - HTTP 429 and manifest-matched throttling responses are retried up to 10
   attempts, honoring `Retry-After` and reported as `pressure.rate_limited`.
   Only fallback exponential backoff is capped at 60 seconds.
 - HTTP 202 is polled within the same attempt budget when
-  `response.poll_pending: true`; exhaustion fails instead of emitting pending data.
+  `response.poll_pending: true`. Exhaustion fails instead of emitting pending data.
 - HTTP 204 produces an empty result
 - 5xx responses are retried 3 times
 - other 4xx responses are fatal unless they match the resource's `response.empty` rule
 
 Some APIs return an error status when a collection is empty. A resource can
-recognize that response with an exact status and body match:
+recognize that response with an exact status and body match.
 
-```yaml
+```yaml YAML
 response:
   empty:
     status: 404
@@ -703,6 +761,10 @@ response:
 `status` must be a 4xx code. `body_path` uses dot-path syntax and must point to
 an array of strings. The entire array must equal `body_equals`, including case
 and order. Extra messages, a different status, or invalid JSON do not match.
+For endpoints where every 404 means an empty collection, use
+`empty: {status: 404, status_only: true}` under `response`. This option ignores
+the response body and cannot be combined with `body_path` or `body_equals`.
+
 A match ends the page walk without emitting a row or advancing a watermark.
 Rows already read are kept. Throttling rules take precedence.
 
@@ -719,7 +781,7 @@ non-streaming, non-export resource. Saving or validating a connection through th
 API does not invoke this live test.
 
 **Manifest validation.** Loading a manifest reports all detectable problems
-together. It checks:
+together. It checks.
 
 - required objects, field types, and allowed enum values
 - strict YAML decoding that rejects unknown fields

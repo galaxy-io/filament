@@ -2,8 +2,8 @@
 SELECT * FROM stream_epochs WHERE stream_id = sqlc.arg(stream_id) AND tenant_id = sqlc.arg(tenant_id) AND epoch = sqlc.arg(epoch);
 -- name: CreateStreamEpoch :one
 WITH inserted AS (
- INSERT INTO stream_epochs(stream_id,tenant_id,epoch,attempt_token,certificate,positions)
- VALUES(sqlc.arg(stream_id),sqlc.arg(tenant_id),sqlc.arg(epoch),sqlc.arg(attempt_token),sqlc.arg(certificate),sqlc.arg(positions))
+ INSERT INTO stream_epochs(stream_id,tenant_id,epoch,attempt_token,certificate,positions,evidence)
+ VALUES(sqlc.arg(stream_id),sqlc.arg(tenant_id),sqlc.arg(epoch),sqlc.arg(attempt_token),sqlc.arg(certificate),sqlc.arg(positions),sqlc.arg(evidence))
  RETURNING *
 ), progress AS (
  UPDATE runs SET

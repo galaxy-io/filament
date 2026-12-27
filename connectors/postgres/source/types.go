@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/conform"
 	"github.com/galaxy-io/filament/internal/arrowtext"
 	"github.com/galaxy-io/filament/rowmodel"
 )
@@ -346,7 +347,8 @@ func (n numeric) special() string {
 // value is digits × 10^(4·(weight−ndigits+1)); the scaled result is that times
 // 10^scale. Every partial value stays below the final one, so 128-bit arithmetic
 // never overflows for a column of at most 38 digits. NaN has no decimal form
-// and lands as null; ±Infinity is not storable in a bounded column.
+// and lands as a null flagged for conformance; ±Infinity is not storable in a
+// bounded column.
 func decDecimal(scale int32) func(arrowbatch.RowWriter, []byte) error {
 	return func(w arrowbatch.RowWriter, src []byte) error {
 		n, err := parseNumeric(src)
@@ -355,7 +357,7 @@ func decDecimal(scale int32) func(arrowbatch.RowWriter, []byte) error {
 		}
 		if s := n.special(); s != "" {
 			if n.sign == numericNaN {
-				w.Null()
+				w.NullBecause(conform.RuleDecimalNaN)
 				return nil
 			}
 			return fmt.Errorf("numeric %s has no decimal form", s)
@@ -449,7 +451,7 @@ func textNumeric(dst, src []byte) ([]byte, error) {
 func parseDecimal(prec, scale int32) func(arrowbatch.RowWriter, []byte) error {
 	return func(w arrowbatch.RowWriter, text []byte) error {
 		if string(text) == "NaN" {
-			w.Null()
+			w.NullBecause(conform.RuleDecimalNaN)
 			return nil
 		}
 		v, err := decimal128.FromString(string(text), prec, scale)

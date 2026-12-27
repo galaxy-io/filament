@@ -4,6 +4,7 @@ import { create } from "@bufbuild/protobuf";
 import { DotsThreeIcon, FlowArrowIcon, PencilIcon, TrashIcon } from "@phosphor-icons/react";
 
 import Button, { ButtonSize, ButtonVariant } from "@galaxy-io/dls/buttons/Button";
+import { useConfirm } from "@galaxy-io/dls/hooks/useConfirm";
 import Menu, { MenuItem, MenuItemVariant, MenuSeparator } from "@galaxy-io/dls/menu/Menu";
 import ConfirmDialog from "@galaxy-io/dls/modal/ConfirmDialog";
 
@@ -17,7 +18,7 @@ import { Flow } from "@/module/types";
 
 import { useDeleteConnectionMutation } from "@/api/queries/connections";
 
-import { useConfirm } from "@/hooks/useConfirm";
+import { mapAccessDeniedError } from "@/utils/errors";
 
 interface ConnectionDrawerActionsProps {
   connection: Connection;
@@ -44,7 +45,10 @@ const ConnectionDrawerActions: FC<ConnectionDrawerActionsProps> = ({
   } = useConfirm<Connection>({
     entityLabel: "Connection",
     onConfirm: (c, { onSuccess, onError }) =>
-      deleteConnection(create(DeleteConnectionRequestSchema, { id: c.id }), { onSuccess, onError }),
+      deleteConnection(create(DeleteConnectionRequestSchema, { id: c.id }), {
+        onSuccess,
+        onError: (error) => onError(mapAccessDeniedError(error)),
+      }),
     onConfirmed: onClose,
   });
 

@@ -32,7 +32,7 @@ bun add @galaxy-io/filament-ts
 
 ## Connect
 
-```ts
+```ts TypeScript
 import { FilamentClient } from "@galaxy-io/filament-ts";
 
 const filament = new FilamentClient({
@@ -46,7 +46,7 @@ for (const connector of connectors ?? []) {
 }
 ```
 
-This connects to a server with authentication disabled; see
+This connects to a server with authentication disabled. See
 [Authentication](#authentication) for a deployed server. Request timeouts
 are set with `timeoutInSeconds` and retries with `maxRetries`, on the client or
 per call.
@@ -56,13 +56,13 @@ per call.
 When the server runs with an identity provider, the SDK authenticates as a
 service account. Create one on the Members page of the web app, or with
 `filament.serviceAccount.create(...)` while signed in as an admin. Both return a
-client id and a client secret; the secret is shown once.
+client id and a client secret. The secret is shown once.
 
 Pass them to the client. It mints an access token through the server and mints
 again as the token nears expiry, so nothing about the identity provider reaches
-your code:
+your code.
 
-```ts
+```ts TypeScript
 const filament = new FilamentClient({
   baseUrl: process.env.FILAMENT_URL ?? "http://localhost:8080",
   clientId: process.env.FILAMENT_CLIENT_ID!,
@@ -71,14 +71,14 @@ const filament = new FilamentClient({
 ```
 
 A token minted elsewhere still works as `token`. For a local server with
-authentication disabled, pass `auth: false` instead; the client refuses to
+authentication disabled, pass `auth: false` instead. The client refuses to
 construct without one of the three.
 
 ## Create and run a pipeline
 
 A connector is an available integration, such as `sample` or `stdout`. A
 connection is a configured instance you create using that connector. The
-workflow is:
+workflow is.
 
 1. Create source and sink connections.
 2. Discover the source's resources and select which ones to include.
@@ -88,7 +88,7 @@ workflow is:
 This example routes five rows from each selected sample resource to stdout. It
 requires a running Filament deployment with a working execution backend.
 
-```ts
+```ts TypeScript
 import { randomUUID } from "node:crypto";
 import { FilamentClient } from "@galaxy-io/filament-ts";
 
@@ -154,7 +154,7 @@ for (const edgeRun of submitted.edgeRuns ?? []) {
 ```
 
 `pipeline.create(...)` creates the pipeline's metadata and
-`pipeline.version.create(...)` saves its graph; the backend assigns the version.
+`pipeline.version.create(...)` saves its graph. The backend assigns the version.
 Both steps are required before the first run.
 
 The sample source discovers `users` and `orders`. To route every resource
@@ -190,12 +190,12 @@ are exported under the `Filament` namespace.
 
 Fields omitted by the server are `undefined`, including lists, so iterate with
 `response.pipelines ?? []`. Protobuf 64-bit integer fields, such as timestamps and
-record counts, can be decimal strings; use `Number(value)` or `BigInt(value)` when
+record counts, can be decimal strings. Use `Number(value)` or `BigInt(value)` when
 needed.
 
-List methods paginate explicitly:
+List methods paginate explicitly.
 
-```ts
+```ts TypeScript
 const page = await filament.pipeline.list({
   pagination: { pageSize: 25 },
 });
@@ -208,7 +208,7 @@ result set.
 
 ## Errors and retries
 
-```ts
+```ts TypeScript
 import { FilamentError } from "@galaxy-io/filament-ts";
 
 try {
@@ -222,5 +222,5 @@ try {
 ```
 
 Timeouts throw `FilamentTimeoutError`. The client retries failed requests twice
-by default; pass `maxRetries: 0` on calls that must not repeat, since mutations
+by default. Pass `maxRetries: 0` on calls that must not repeat, since mutations
 are not generally idempotent.

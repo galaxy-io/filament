@@ -198,6 +198,16 @@ Earlier chart versions stored `AUTH_PAT` in the runtime Secret; move it to the p
   {{- end }}
 {{- end }}
 
+## Access control parameters
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+{{- range .Values }}
+  {{- if hasPrefix "latchkey." .Key }}
+| {{ .Key }} | {{ .Type }} | {{ if .Default }}{{ .Default }}{{ else }}{{ .AutoDefault }}{{ end }} | {{ if .Description }}{{ .Description }}{{ else }}{{ .AutoDescription }}{{ end }} |
+  {{- end }}
+{{- end }}
+
 ## Observability parameters
 
 | Key | Type | Default | Description |

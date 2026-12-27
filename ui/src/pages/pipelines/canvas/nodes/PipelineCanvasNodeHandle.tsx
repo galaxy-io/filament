@@ -46,6 +46,14 @@ const StyledHandle = styled(Handle)`
     border: ${PIPELINE_CANVAS_NODE_PORT_BORDER_WIDTH}px solid ${t.color.solid.primary.background};
   }
 
+  &.react-flow__handle[data-connected="false"][data-warning="true"] {
+    background-color: ${t.color.border.warning};
+  }
+
+  &.react-flow__handle[data-connected="true"][data-warning="true"] {
+    border-color: ${t.color.border.warning};
+  }
+
   &.react-flow__handle[data-connected="true"][data-invalid="true"] {
     border-color: ${t.color.border.error};
   }
@@ -62,6 +70,7 @@ interface PipelineCanvasNodeHandleProps {
   position: Position;
   isConnected?: boolean;
   isInvalid?: boolean;
+  isWarning?: boolean;
 }
 
 const PipelineCanvasNodeHandle: FC<PipelineCanvasNodeHandleProps> = ({
@@ -70,6 +79,7 @@ const PipelineCanvasNodeHandle: FC<PipelineCanvasNodeHandleProps> = ({
   position,
   isConnected,
   isInvalid,
+  isWarning,
 }) => {
   const isReadOnly = usePipelineCanvasReadOnly();
 
@@ -88,6 +98,7 @@ const PipelineCanvasNodeHandle: FC<PipelineCanvasNodeHandleProps> = ({
         isConnectable={!isReadOnly}
         data-connected={!!isConnected}
         data-invalid={!!isInvalid}
+        data-warning={!!isWarning}
       />
     </Flex>
   );

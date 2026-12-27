@@ -123,8 +123,12 @@ func (w *WebhookSpec) GetVerifier() string {
 // resources. Its fixed webhook resources run continuously and every other
 // resource runs bounded, whatever execution mode the pipeline defaults to, so
 // one pipeline can schedule API reads and stream webhooks from one source.
+//
+// A source with no IngestionField reads only webhooks, so it has nothing
+// bounded to split off and runs every resource in the pipeline's mode, like a
+// source with dynamic resources.
 func (w *WebhookSpec) SplitsExecution() bool {
-	return w != nil && !w.DynamicResources && len(w.Resources) > 0
+	return w != nil && !w.DynamicResources && len(w.Resources) > 0 && w.IngestionField != ""
 }
 
 // ResourceExecution returns the execution mode resource runs in. A source

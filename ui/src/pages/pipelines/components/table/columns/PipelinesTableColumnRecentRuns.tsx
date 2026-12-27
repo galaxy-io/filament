@@ -4,10 +4,10 @@ import { useMemo } from "react";
 import { create } from "@bufbuild/protobuf";
 import { styled } from "@linaria/react";
 
+import Beacon, { BeaconShape, BeaconSize, BeaconVariant } from "@galaxy-io/dls/beacons/Beacon";
 import Skeleton, { SkeletonSize } from "@galaxy-io/dls/feedback/Skeleton";
 import Box from "@galaxy-io/dls/layout/Box";
 import Flex from "@galaxy-io/dls/layout/Flex";
-import Square, { SquareSize, SquareVariant } from "@galaxy-io/dls/shapes/Square";
 import { FOCUS_RING, INTERACTIVE_RESET } from "@galaxy-io/dls/styles/mixins";
 import { t } from "@galaxy-io/dls/theme/tokens/t";
 import Tooltip from "@galaxy-io/dls/tooltip/Tooltip";
@@ -18,7 +18,7 @@ import { ListRunsRequestSchema, type RunInfo, RunStatus } from "@/gen/ingestion/
 
 import { getPipelineNextFireAt } from "@/components/pipelines/utils";
 import { PIPELINE_RUN_EXECUTED_STATUSES } from "@/components/runs/constants";
-import PipelineRunStatusSwatch from "@/components/runs/PipelineRunStatusSwatch";
+import PipelineRunStatusBeacon from "@/components/runs/PipelineRunStatusBeacon";
 import { getPipelineRunStatusLabel } from "@/components/runs/utils";
 
 import PipelinesTableColumnRecentRunsTooltip from "@/pages/pipelines/components/table/columns/PipelinesTableColumnRecentRunsTooltip";
@@ -102,20 +102,26 @@ const PipelinesTableColumnRecentRuns: FC<PipelinesTableColumnRecentRunsProps> = 
                 run.endedAt ? (
                   <PipelinesTableColumnRecentRunsTooltip run={run} />
                 ) : (
-                  getPipelineRunStatusLabel(run.status, run.failedResources, run.executionStatus)
+                  getPipelineRunStatusLabel(
+                    run.status,
+                    run.failedResources,
+                    run.executionStatus,
+                    run.pendingResources,
+                  )
                 )
               }
             >
               <PipelinesTableRecentRunsButton
                 type="button"
-                aria-label={`View ${getPipelineRunStatusLabel(run.status, run.failedResources, run.executionStatus).toLowerCase()} run`}
+                aria-label={`View ${getPipelineRunStatusLabel(run.status, run.failedResources, run.executionStatus, run.pendingResources).toLowerCase()} run`}
                 onClick={(event) => handleRunClick(event, run.id)}
               >
-                <PipelineRunStatusSwatch
+                <PipelineRunStatusBeacon
                   status={run.status}
                   failedResources={run.failedResources}
+                  pendingResources={run.pendingResources}
                   executionStatus={run.executionStatus}
-                  size={SquareSize.MEDIUM}
+                  size={BeaconSize.MEDIUM}
                 />
               </PipelinesTableRecentRunsButton>
             </Tooltip>
@@ -125,7 +131,7 @@ const PipelinesTableColumnRecentRuns: FC<PipelinesTableColumnRecentRunsProps> = 
           return (
             <Tooltip key="scheduled" body={`Scheduled for ${formatTimestamp(nextFireAt)}`}>
               <Flex>
-                <PipelineRunStatusSwatch status={RunStatus.SCHEDULED} size={SquareSize.MEDIUM} />
+                <PipelineRunStatusBeacon status={RunStatus.SCHEDULED} size={BeaconSize.MEDIUM} />
               </Flex>
             </Tooltip>
           );
@@ -133,7 +139,11 @@ const PipelinesTableColumnRecentRuns: FC<PipelinesTableColumnRecentRunsProps> = 
         return (
           // biome-ignore lint/suspicious/noArrayIndexKey: static placeholder slots with no identity
           <Flex key={`empty-${index}`}>
-            <Square size={SquareSize.MEDIUM} variant={SquareVariant.DISABLED} />
+            <Beacon
+              shape={BeaconShape.SQUARE}
+              size={BeaconSize.MEDIUM}
+              variant={BeaconVariant.DISABLED}
+            />
           </Flex>
         );
       })}

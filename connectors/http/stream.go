@@ -70,6 +70,13 @@ func (c *Connector) streamResource(
 	}
 
 	emit := func(record map[string]any) error {
+		// A JSON null decodes to a nil map without an error, unlike every
+		// other non-object value, so a reader can hand one over. It is not
+		// a record: the paginated path skips non-object elements too
+		// (response.strict_records is its opt-in for rejecting them).
+		if record == nil {
+			return nil
+		}
 		if filter != nil {
 			id, _, _ := paths.AsString(record, filterIDPath)
 			if _, allow := filter[id]; !allow {

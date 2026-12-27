@@ -18,7 +18,7 @@ import type { Pipeline } from "@/gen/ingestion/v1/pipelines_pb";
 import { RunStatus } from "@/gen/ingestion/v1/runs_pb";
 
 import PipelineName from "@/components/pipelines/PipelineName";
-import PipelineRunStatusSwatch from "@/components/runs/PipelineRunStatusSwatch";
+import PipelineRunStatusBeacon from "@/components/runs/PipelineRunStatusBeacon";
 
 import {
   OBSERVABILITY_FAILURES_DETAILS_MAX_HEIGHT,
@@ -69,7 +69,7 @@ const ObservabilityFailuresDetails: FC<ObservabilityFailuresDetailsProps> = ({ e
                     alignItems={GridAlignItems.CENTER}
                     fillWidth
                   >
-                    <PipelineRunStatusSwatch status={RunStatus.FAILED} />
+                    <PipelineRunStatusBeacon status={RunStatus.FAILED} />
                     <Flex alignItems={AlignItems.CENTER} gap={8} fillWidth>
                       <FlexItem grow={1} minWidth={0}>
                         <PipelineName pipelineId={pipeline.id} pipeline={pipeline} />

@@ -7,19 +7,12 @@ import { t } from "@galaxy-io/dls/theme/tokens/t";
 import Widget from "@galaxy-io/dls/widget/Widget";
 
 import { OBSERVABILITY_BAND_WRAP_MAX_WIDTH } from "@/pages/observability/components/band/constants";
+import ObservabilityBandGrid from "@/pages/observability/components/band/ObservabilityBandGrid";
 import ObservabilityBandMetricTile from "@/pages/observability/components/band/ObservabilityBandMetricTile";
 import ObservabilityBandRunsTile from "@/pages/observability/components/band/ObservabilityBandRunsTile";
 import { OBSERVABILITY_LAYOUT_CONTAINER_NAME } from "@/pages/observability/constants";
 
-const ObservabilityBandGrid = styled.div`
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  width: 100%;
-
-  & > * + * {
-    border-left: ${HAIRLINE_WIDTH} solid ${t.color.border.primary};
-  }
-
+const ObservabilityBandFrame = styled(ObservabilityBandGrid)`
   @container ${OBSERVABILITY_LAYOUT_CONTAINER_NAME} (max-width: ${OBSERVABILITY_BAND_WRAP_MAX_WIDTH}px) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
 
@@ -36,7 +29,7 @@ const ObservabilityBandGrid = styled.div`
 
 const ObservabilityBand: FC = () => (
   <Widget isFlush>
-    <ObservabilityBandGrid>
+    <ObservabilityBandFrame>
       <ObservabilityBandRunsTile />
       <ObservabilityBandMetricTile
         label="Throughput"
@@ -50,7 +43,7 @@ const ObservabilityBand: FC = () => (
         pivotKey="usagePivot"
         isStacked={false}
       />
-    </ObservabilityBandGrid>
+    </ObservabilityBandFrame>
   </Widget>
 );
 

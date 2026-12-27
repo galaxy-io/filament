@@ -273,3 +273,20 @@ resources:
 	}
 	return rows, err
 }
+
+func TestExtractEpoch(t *testing.T) {
+	for _, tc := range []struct{ decl, raw, want string }{
+		{"timestamp", "946684800000", "2000-01-01T00:00:00"},
+		{"timestamptz", "1000000000000", "2001-09-09T01:46:40"},
+		{"timestamp", "-315619200000", "1960-01-01T00:00:00"},
+		{"timestamp", "1735689600.125", "2025-01-01T00:00:00.125"},
+		{"timestamp", "1735689600000000", "2025-01-01T00:00:00"},
+		{"{type: timestamptz, unit: milliseconds}", `"1000"`, "1970-01-01T00:00:01"},
+		{"{type: timestamp, unit: microseconds}", "-1000000", "1969-12-31T23:59:59"},
+	} {
+		rows, err := extractValue(t, tc.decl, tc.raw)
+		if err != nil || len(rows) != 1 || !strings.Contains(rows[0], tc.want) {
+			t.Errorf("%s %s: got %q, %v, want %s", tc.decl, tc.raw, rows, err, tc.want)
+		}
+	}
+}

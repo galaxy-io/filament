@@ -1,6 +1,6 @@
 import type { FC } from "react";
 
-import Beacon, { BeaconVariant } from "@galaxy-io/dls/beacons/Beacon";
+import Beacon, { BeaconShape, BeaconVariant } from "@galaxy-io/dls/beacons/Beacon";
 
 import {
   WEBHOOK_ENDPOINT_STATUS_TO_HUE_MAP,
@@ -17,10 +17,17 @@ const WebhookEndpointStatusBeacon: FC<WebhookEndpointStatusBeaconProps> = ({ sta
   const label = WEBHOOK_ENDPOINT_STATUS_TO_LABEL_MAP[status];
 
   if (!hue) {
-    return <Beacon variant={BeaconVariant.TERTIARY} label={label} />;
+    return <Beacon shape={BeaconShape.SQUARE} variant={BeaconVariant.TERTIARY} label={label} />;
   }
 
-  return <Beacon color={hue} label={label} isPulse={status === WebhookEndpointStatus.LIVE} />;
+  return (
+    <Beacon
+      shape={BeaconShape.SQUARE}
+      color={hue}
+      label={label}
+      isPulse={status === WebhookEndpointStatus.LIVE}
+    />
+  );
 };
 
 export default WebhookEndpointStatusBeacon;

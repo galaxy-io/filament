@@ -186,7 +186,7 @@ type Connection struct {
 }
 
 // AuthSpec is a loose, strategy-keyed auth descriptor. The `type` field selects
-// an authenticator implementation (bearer|header|query|basic|oauth2_cc|hmac|chain);
+// an authenticator implementation (bearer|header|query|basic|json_login|oauth2_cc|hmac|chain);
 // all other fields are passed through to the implementation as params.
 type AuthSpec struct {
 	Type   string         `yaml:"type"`
@@ -233,25 +233,10 @@ func (a *AuthSpec) UnmarshalYAML(node *yaml.Node) error {
 		a.Params["pass"] = referenceTemplate(spec.Password)
 	case "select":
 		a.Type = "select"
-		var spec struct {
-			Field string `yaml:"field"`
-			Cases map[string]struct {
-				Required []string `yaml:"required"`
-				Auth     AuthSpec `yaml:"auth"`
-			} `yaml:"cases"`
-		}
-		if err := value.Decode(&spec); err != nil {
-			return err
-		}
-		cases := map[string]any{}
-		for name, choice := range spec.Cases {
-			required := make([]any, len(choice.Required))
-			for i, field := range choice.Required {
-				required[i] = field
-			}
-			cases[name] = map[string]any{"type": choice.Auth.Type, "params": choice.Auth.Params, "required": required}
-		}
-		a.Params["field"], a.Params["cases"] = spec.Field, cases
+		return a.decodeSelect(value)
+	case "json_login":
+		a.Type = strategy
+		return value.Decode(&a.Params)
 	case "oauth2":
 		a.Type = "oauth2_cc"
 		var spec struct {
@@ -290,6 +275,29 @@ func (a *AuthSpec) UnmarshalYAML(node *yaml.Node) error {
 	default:
 		return fmt.Errorf("unknown auth strategy %q", strategy)
 	}
+	return nil
+}
+
+func (a *AuthSpec) decodeSelect(value *yaml.Node) error {
+	var spec struct {
+		Field string `yaml:"field"`
+		Cases map[string]struct {
+			Required []string `yaml:"required"`
+			Auth     AuthSpec `yaml:"auth"`
+		} `yaml:"cases"`
+	}
+	if err := value.Decode(&spec); err != nil {
+		return err
+	}
+	cases := map[string]any{}
+	for name, choice := range spec.Cases {
+		required := make([]any, len(choice.Required))
+		for i, field := range choice.Required {
+			required[i] = field
+		}
+		cases[name] = map[string]any{"type": choice.Auth.Type, "params": choice.Auth.Params, "required": required}
+	}
+	a.Params["field"], a.Params["cases"] = spec.Field, cases
 	return nil
 }
 
@@ -370,6 +378,9 @@ type Resource struct {
 	After  []string    `yaml:"after,omitempty"`
 	Stream *StreamSpec `yaml:"stream,omitempty"`
 	Export *ExportSpec `yaml:"export,omitempty"`
+	// Writes declares this resource's write operations, making it selectable as a sink destination.
+	// Nil for read-only resources.
+	Writes *ResourceWrites `yaml:"writes,omitempty"`
 }
 
 // FieldSpec maps a response path to a typed output field.
@@ -379,14 +390,18 @@ type FieldSpec struct {
 	Precision int      `yaml:"precision,omitempty"`
 	Scale     int      `yaml:"scale,omitempty"`
 	Rounding  string   `yaml:"rounding,omitempty"`
+	Unit      string   `yaml:"unit,omitempty"`
 
-	MaxString string            `yaml:"max_string,omitempty"` // maximum nonempty string child of an array
-	Name      string            `yaml:"name"`
-	Path      string            `yaml:"path"`
-	Type      string            `yaml:"type"`
-	Shape     map[string]string `yaml:"shape,omitempty"`
-	Mode      string            `yaml:"mode,omitempty"` // raw | remainder (json fields only)
-	Nullable  bool              `yaml:"nullable,omitempty"`
+	MaxString string `yaml:"max_string,omitempty"` // maximum nonempty string child of an array
+	// Delivery names delivery metadata a webhook resource's field reads in
+	// place of a body path: id, provider_id or received_at.
+	Delivery string            `yaml:"delivery,omitempty"`
+	Name     string            `yaml:"name"`
+	Path     string            `yaml:"path"`
+	Type     string            `yaml:"type"`
+	Shape    map[string]string `yaml:"shape,omitempty"`
+	Mode     string            `yaml:"mode,omitempty"` // raw | remainder (json fields only)
+	Nullable bool              `yaml:"nullable,omitempty"`
 }
 
 // FieldList is the v1 map-based field declaration. YAML mapping order is
@@ -414,8 +429,10 @@ func (fields *FieldList) UnmarshalYAML(node *yaml.Node) error {
 				Precision int      `yaml:"precision,omitempty"`
 				Scale     int      `yaml:"scale,omitempty"`
 				Rounding  string   `yaml:"rounding,omitempty"`
+				Unit      string   `yaml:"unit,omitempty"`
 
 				MaxString string            `yaml:"max_string,omitempty"`
+				Delivery  string            `yaml:"delivery,omitempty"`
 				Path      string            `yaml:"path"`
 				Type      string            `yaml:"type"`
 				Shape     map[string]string `yaml:"shape,omitempty"`
@@ -427,9 +444,11 @@ func (fields *FieldList) UnmarshalYAML(node *yaml.Node) error {
 				return fmt.Errorf("field %q: %w", name, err)
 			}
 			field.Value, field.Tuple, field.Precision, field.Scale, field.Rounding = spec.Value, spec.Tuple, spec.Precision, spec.Scale, spec.Rounding
-			field.MaxString = spec.MaxString
+			field.Unit = spec.Unit
+			field.MaxString, field.Delivery = spec.MaxString, spec.Delivery
 			field.Path, field.Type, field.Shape, field.Mode, field.Nullable = spec.Path, spec.Type, spec.Shape, spec.Mode, spec.Nullable
-			if field.Path == "" && len(field.Shape) == 0 {
+			// A delivery field reads no body path, so it gets no default one.
+			if field.Path == "" && len(field.Shape) == 0 && field.Delivery == "" {
 				field.Path = name
 			}
 		}
@@ -470,12 +489,13 @@ type UnwrapSpec struct {
 	Remainder string   `yaml:"remainder"`
 }
 
-// EmptyResponseSpec recognizes an API's empty-result error by status and an
-// exact array of messages. It applies only to the resource that declares it.
+// EmptyResponseSpec matches a resource's empty-result error by status and
+// exact messages. StatusOnly explicitly accepts any body for a 404.
 type EmptyResponseSpec struct {
 	Status     int      `yaml:"status"`
-	BodyPath   string   `yaml:"body_path"`
-	BodyEquals []string `yaml:"body_equals"`
+	StatusOnly bool     `yaml:"status_only,omitempty"`
+	BodyPath   string   `yaml:"body_path,omitempty"`
+	BodyEquals []string `yaml:"body_equals,omitempty"`
 }
 
 // ErrorSpec configures detection of errors wrapped in 200 responses.
@@ -495,8 +515,9 @@ type PaginationSpec struct {
 	Type   string `yaml:"type"`             // cursor | offset | page | link_header | next_url | none
 
 	// Shared by cursor, offset, and page pagination.
-	InjectInto  string `yaml:"inject_into,omitempty"` // body | query | header (cursor only)
-	HasMorePath string `yaml:"has_more_path,omitempty"`
+	InjectInto   string `yaml:"inject_into,omitempty"` // body | query | header (cursor only)
+	LastPagePath string `yaml:"last_page_path,omitempty" json:",omitempty"`
+	HasMorePath  string `yaml:"has_more_path,omitempty"`
 
 	// cursor
 	CursorPath  string `yaml:"cursor_path,omitempty"`
@@ -507,17 +528,27 @@ type PaginationSpec struct {
 	// signal from missing to null doesn't masquerade as the end of data.
 	// Opt in only when the upstream contract documents null-as-terminator.
 	AllowNullTerminates bool `yaml:"allow_null_terminates,omitempty"`
+	// StopOnEmpty, when true, ends cursor pagination when a page's records
+	// array is empty, before the cursor is read. Missing or null records do
+	// not end it. Default false. Opt in for APIs that keep returning a cursor
+	// on the final, empty page (for example Intercom's scroll endpoints),
+	// where following it would request a page that no longer exists.
+	StopOnEmpty bool `yaml:"stop_on_empty,omitempty"`
 
 	// offset
 	OffsetParam      string `yaml:"offset_param,omitempty"`
 	LimitParam       string `yaml:"limit_param,omitempty"`
 	PageSize         int    `yaml:"page_size,omitempty"`
 	OffsetInjectInto string `yaml:"offset_inject_into,omitempty"`
+	VerifyBoundary   bool   `yaml:"verify_boundary,omitempty"`
+	NextOffsetPath   string `yaml:"next_offset_path,omitempty"`
 
 	// page-number
 	PageParam      string `yaml:"page_param,omitempty"`
 	SizeParam      string `yaml:"size_param,omitempty"`
 	TotalPagesPath string `yaml:"total_pages_path,omitempty"`
+	// ZeroBasedPages numbers the first page 0 instead of 1.
+	ZeroBasedPages bool `yaml:"zero_based_pages,omitempty"`
 
 	// link_header
 	Rel string `yaml:"rel,omitempty"`
@@ -594,6 +625,7 @@ func (p *PaginationSpec) decodeCursor(value *yaml.Node) error {
 		Request        string `yaml:"request"`
 		More           string `yaml:"more"`
 		NullTerminates bool   `yaml:"null_terminates"`
+		StopOnEmpty    bool   `yaml:"stop_on_empty"`
 		Strict         bool   `yaml:"strict"`
 	}
 	if err := value.Decode(&spec); err != nil {
@@ -604,6 +636,7 @@ func (p *PaginationSpec) decodeCursor(value *yaml.Node) error {
 		return err
 	}
 	p.Strict = spec.Strict
+	p.StopOnEmpty = spec.StopOnEmpty
 	p.Type, p.CursorPath, p.InjectInto, p.CursorParam, p.HasMorePath, p.AllowNullTerminates = "cursor", spec.Response, target, param, spec.More, spec.NullTerminates
 	return nil
 }
@@ -627,23 +660,34 @@ func (p *PaginationSpec) decodeLastRecord(value *yaml.Node) error {
 
 func (p *PaginationSpec) decodeOffset(value *yaml.Node) error {
 	var spec struct {
-		Start        int    `yaml:"start"`
-		PageSizeFrom string `yaml:"page_size_from"`
-		More         string `yaml:"more"`
-		Offset       string `yaml:"offset"`
-		Limit        string `yaml:"limit"`
-		PageSize     int    `yaml:"page_size"`
+		Last           string `yaml:"last"`
+		Start          int    `yaml:"start"`
+		PageSizeFrom   string `yaml:"page_size_from"`
+		More           string `yaml:"more"`
+		VerifyBoundary bool   `yaml:"verify_boundary"`
+		Next           string `yaml:"next"`
+		Offset         string `yaml:"offset"`
+		Limit          string `yaml:"limit"`
+		PageSize       int    `yaml:"page_size"`
 	}
 	if err := value.Decode(&spec); err != nil {
 		return err
 	}
+	if spec.Last != "" && (spec.More != "" || spec.Next != "") {
+		return fmt.Errorf("pagination cannot combine last with another continuation signal")
+	}
+	p.LastPagePath = spec.Last
 	offsetTarget, offsetParam := paginationTarget(spec.Offset)
 	limitTarget, limitParam := paginationTarget(spec.Limit)
 	if offsetTarget != limitTarget || (offsetTarget != "query" && offsetTarget != "body" && offsetTarget != "state") {
 		return fmt.Errorf("offset pagination fields must share a query, body, or state target")
 	}
 	p.Start, p.PageSizeFrom = spec.Start, spec.PageSizeFrom
-	p.HasMorePath = spec.More
+	if spec.More != "" && spec.Next != "" {
+		return fmt.Errorf("offset pagination cannot combine more and next")
+	}
+	p.VerifyBoundary = spec.VerifyBoundary
+	p.HasMorePath, p.NextOffsetPath = spec.More, spec.Next
 	p.Type, p.OffsetParam, p.LimitParam, p.PageSize, p.OffsetInjectInto = "offset", offsetParam, limitParam, spec.PageSize, offsetTarget
 	return nil
 }
@@ -653,12 +697,18 @@ func (p *PaginationSpec) decodePage(value *yaml.Node) error {
 		Number     string `yaml:"number"`
 		Size       string `yaml:"size"`
 		PageSize   int    `yaml:"page_size"`
+		Last       string `yaml:"last"`
 		TotalPages string `yaml:"total_pages"`
 		More       string `yaml:"more"`
+		Start      *int   `yaml:"start"`
 	}
 	if err := value.Decode(&spec); err != nil {
 		return err
 	}
+	if spec.Last != "" && (spec.More != "" || spec.TotalPages != "") {
+		return fmt.Errorf("pagination cannot combine last with another continuation signal")
+	}
+	p.LastPagePath = spec.Last
 	numberTarget, numberParam := paginationTarget(spec.Number)
 	sizeTarget, sizeParam := paginationTarget(spec.Size)
 	if numberTarget != sizeTarget || (numberTarget != "query" && numberTarget != "body") {
@@ -666,6 +716,12 @@ func (p *PaginationSpec) decodePage(value *yaml.Node) error {
 	}
 	p.Type, p.PageParam, p.SizeParam, p.PageSize, p.TotalPagesPath = "page", numberParam, sizeParam, spec.PageSize, spec.TotalPages
 	p.InjectInto, p.HasMorePath = numberTarget, spec.More
+	if spec.Start != nil {
+		if *spec.Start != 0 && *spec.Start != 1 {
+			return fmt.Errorf("page pagination start must be 0 or 1")
+		}
+		p.ZeroBasedPages = *spec.Start == 0
+	}
 	return nil
 }
 
@@ -691,6 +747,9 @@ func paginationTarget(field string) (string, string) {
 
 // IncrementalSpec configures watermark-based incremental extraction.
 type IncrementalSpec struct {
+	// BodyValue wraps a watermark in a JSON object or array at StartParam.
+	// Omit the entire parameter until a lower bound is available.
+	BodyValue        any    `yaml:"body_value,omitempty"`
 	CommitOnComplete bool   `yaml:"commit_on_complete,omitempty"`
 	ValueSuffix      string `yaml:"value_suffix,omitempty"`
 	// ResponseCursor persists an opaque terminal response token across runs.
@@ -699,6 +758,7 @@ type IncrementalSpec struct {
 	// CursorPath is resolved from the projected field declaration after parsing.
 	// It is runtime-only; manifests continue to name the output cursor field.
 	CursorPath    string `yaml:"-"`
+	CursorUnit    string `yaml:"-"`
 	StartParam    string `yaml:"start_param"`
 	InjectInto    string `yaml:"inject_into"` // query | body | header
 	Initial       string `yaml:"initial,omitempty"`

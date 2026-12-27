@@ -4,6 +4,7 @@ import { styled } from "@linaria/react";
 import { PlusIcon } from "@phosphor-icons/react";
 
 import Button, { ButtonSize, ButtonVariant } from "@galaxy-io/dls/buttons/Button";
+import Chip, { ChipSize, ChipVariant } from "@galaxy-io/dls/chips/Chip";
 import FlexItem from "@galaxy-io/dls/layout/FlexItem";
 import Text, { TextSize, TextVariant, TextWeight } from "@galaxy-io/dls/text/Text";
 import { FontFamily } from "@galaxy-io/dls/theme/enums";
@@ -65,12 +66,22 @@ const PipelineCanvasRoutesSourceIsland: FC<PipelineCanvasRoutesSourceIslandProps
       <Text
         size={TextSize.BODY_SM}
         weight={TextWeight.MEDIUM}
+        variant={route.isDiscovered ? TextVariant.TERTIARY : TextVariant.PRIMARY}
         family={FontFamily.MONO}
         lineClamp={1}
       >
         {route.resource}
       </Text>
     </FlexItem>
+    {route.groupSchemaStatus && (
+      <FlexItem shrink={0}>
+        <Chip
+          label={route.groupSchemaStatus}
+          variant={ChipVariant.WARNING}
+          size={ChipSize.X_SMALL}
+        />
+      </FlexItem>
+    )}
     {onAddSink && (
       <AddSinkSlot>
         <Button

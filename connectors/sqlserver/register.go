@@ -10,6 +10,7 @@ import (
 	sink "github.com/galaxy-io/filament/connectors/sqlserver/sink"
 	source "github.com/galaxy-io/filament/connectors/sqlserver/source"
 	"github.com/galaxy-io/filament/registry"
+	"github.com/galaxy-io/filament/streamkit"
 )
 
 func init() {
@@ -17,4 +18,6 @@ func init() {
 	registry.RegisterSource("azuresql", true, func() filament.Source { return source.NewAzureSQL() })
 	registry.RegisterSink("sqlserver", true, func() filament.Sink { return sink.New() })
 	registry.RegisterSink("azuresql", true, func() filament.Sink { return sink.NewAzureSQL() })
+	registry.RegisterPositionCodec(source.PositionCodec, 0, source.LSNCodec{})
+	registry.RegisterPositionCodec(source.BaselineCodec, 0, streamkit.BaselineCursorCodec{Name: source.BaselineCodec})
 }

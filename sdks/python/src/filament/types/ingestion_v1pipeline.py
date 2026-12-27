@@ -93,6 +93,20 @@ class IngestionV1Pipeline(UniversalBaseModel):
      Pipelines created before this setting existed are true.
     """
 
+    disable_conformance: typing_extensions.Annotated[
+        typing.Optional[bool],
+        FieldMetadata(alias="disableConformance"),
+        pydantic.Field(
+            alias="disableConformance",
+            description="disable_conformance fails a resource on the first value the sink's types\n cannot store. False alters such a value to its best fit and counts it on\n the run. Lossless changes, such as widening an integer, always apply.",
+        ),
+    ] = None
+    """
+    disable_conformance fails a resource on the first value the sink's types
+     cannot store. False alters such a value to its best fit and counts it on
+     the run. Lossless changes, such as widening an integer, always apply.
+    """
+
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)  # type: ignore # Pydantic v2
     else:

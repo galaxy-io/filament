@@ -1,8 +1,8 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -23,6 +23,7 @@ import (
 	"github.com/galaxy-io/filament/connectors/http/internal/scalar"
 	"github.com/galaxy-io/filament/connectors/http/internal/timestamps"
 	"github.com/galaxy-io/filament/connectors/http/manifest"
+	"github.com/galaxy-io/filament/connectors/http/obs"
 	"github.com/galaxy-io/filament/connectors/http/pagination"
 	"github.com/galaxy-io/filament/oauth"
 	"github.com/galaxy-io/filament/rowmodel"
@@ -112,6 +113,11 @@ func (s *Source) Spec() filament.ConnectorSpec {
 			filament.IngestionIncrementalAppend,
 			filament.IngestionIncrementalUpsert,
 		)
+	}
+	// A source that only receives webhooks has nothing to read on request,
+	// so it advertises no bounded modes and the server offers only a stream.
+	if m := s.webhookManifest(); m != nil && m.OnlyWebhooks() {
+		modes, policies = nil, nil
 	}
 	version := s.registeredAPIVersion
 	if version == "" {
@@ -331,7 +337,7 @@ func configSchemaFromManifest(m *manifest.Manifest) filament.ConfigSchema {
 		switch {
 		case spec.VisibleWhen != nil:
 			visibleWhen = &filament.FieldCondition{Field: spec.VisibleWhen.Field, Values: append([]string(nil), spec.VisibleWhen.Values...)}
-		case m.Webhook != nil && scope == filament.ScopeConnection:
+		case m.Webhook != nil && !m.OnlyWebhooks() && scope == filament.ScopeConnection:
 			// A pipeline-scoped field cannot see the connection's ingestion
 			// choice. It configures API resources, which a webhook-only
 			// connection does not offer.
@@ -344,7 +350,7 @@ func configSchemaFromManifest(m *manifest.Manifest) filament.ConfigSchema {
 			Enum: options, Help: spec.Help, Scope: scope, Secret: spec.Type == "secret", VisibleWhen: visibleWhen,
 		})
 	}
-	if m.Webhook != nil {
+	if m.Webhook != nil && !m.OnlyWebhooks() {
 		// The ingestion field controls every other field, so it comes first.
 		fields = append([]filament.ConfigField{ingestionField(m)}, fields...)
 	}
@@ -414,6 +420,11 @@ func (s *Source) connectorForConfig(cfg filament.Config) (*Connector, error) {
 		parsed, err = manifest.Load(path)
 		if err != nil {
 			return nil, fmt.Errorf("%s source: load manifest: %w", s.name, err)
+		}
+		// Only a catalog manifest receives webhooks, so this one could
+		// neither read nor stream anything.
+		if parsed.OnlyWebhooks() {
+			return nil, fmt.Errorf("%s source: %s has only webhook resources, which only a catalog manifest can receive", s.name, path)
 		}
 		c.SetManifestPath(path)
 	}
@@ -687,6 +698,9 @@ func (s *Source) extract(ctx context.Context, sink arrowbatch.Inlet, opts filame
 	if s.connector == nil || s.connector.manifest == nil {
 		return fmt.Errorf("httpapi source: extract before configure")
 	}
+	if s.connector.manifest.OnlyWebhooks() {
+		return fmt.Errorf("%s source: this source reads only webhooks and runs continuously", s.name)
+	}
 	if s.ingestionMode == filament.IngestionWebhooks {
 		return fmt.Errorf("%s source: this connection reads only webhooks; set %s to %q or %q to read the API", s.name, manifest.IngestionField, filament.IngestionAPI, filament.IngestionBoth)
 	}
@@ -955,9 +969,20 @@ func newHTTPRecord(resource string, keyJSON, dataJSON []byte, projected bool) re
 	return out
 }
 
-func recordData(keyJSON, dataJSON []byte) []byte {
+// decodeKey decodes a record key with numbers kept as json.Number, so a
+// primary key above 2^53 keeps its exact digits instead of rounding
+// through float64 the way the paginators' decodeBody already avoids.
+func decodeKey(keyJSON []byte) (map[string]any, error) {
+	dec := json.NewDecoder(bytes.NewReader(keyJSON))
+	dec.UseNumber()
 	var key map[string]any
-	if err := json.Unmarshal(keyJSON, &key); err != nil {
+	err := dec.Decode(&key)
+	return key, err
+}
+
+func recordData(keyJSON, dataJSON []byte) []byte {
+	key, err := decodeKey(keyJSON)
+	if err != nil {
 		return dataJSON
 	}
 	var payload json.RawMessage
@@ -980,14 +1005,16 @@ func recordID(keyJSON []byte) string {
 	if len(keyJSON) == 0 {
 		return ""
 	}
-	var key map[string]any
-	if err := json.Unmarshal(keyJSON, &key); err != nil || len(key) != 1 {
+	key, err := decodeKey(keyJSON)
+	if err != nil || len(key) != 1 {
 		return string(keyJSON)
 	}
 	for _, v := range key {
 		switch value := v.(type) {
 		case string:
 			return value
+		case json.Number:
+			return value.String()
 		case float64:
 			return strconv.FormatFloat(value, 'f', -1, 64)
 		case bool:
@@ -1056,16 +1083,16 @@ func (r *rowSink) checker(resource string) (*resourceWriter, error) {
 
 func (r *rowSink) resourceWriter(resource string, w arrowbatch.RowWriter, schema rowmodel.Schema) *resourceWriter {
 	rw := &resourceWriter{w: w, fields: schema.Fields, parsers: make([]valueParser, len(schema.Fields))}
-	roundings := make(map[string]string)
+	options := make(map[string]manifest.FieldSpec)
 	if res, ok := r.source.manifestResource(r.source.baseResourceName(resource)); ok {
 		for _, field := range res.Fields {
-			if field.Rounding != "" {
-				roundings[field.Name] = field.Rounding
+			if field.Rounding != "" || field.Unit != "" {
+				options[field.Name] = field
 			}
 		}
 	}
 	for i, f := range schema.Fields {
-		rw.parsers[i] = typeFor(f, roundings[f.Name])
+		rw.parsers[i] = typeFor(f, options[f.Name])
 	}
 	return rw
 }
@@ -1115,6 +1142,7 @@ func (rw *resourceWriter) fill(rec record) error {
 type discardRow struct{}
 
 func (discardRow) Null()                      {}
+func (discardRow) NullBecause(string)         {}
 func (discardRow) Bool(bool)                  {}
 func (discardRow) Int16(int16)                {}
 func (discardRow) Int32(int32)                {}
@@ -1220,6 +1248,7 @@ func (s *Source) PlanIncremental(_ context.Context, resources []string, prev map
 			return nil, fmt.Errorf("httpapi source: incremental %q cursor is fixed by the manifest as %q, got %q", resource, field.Name, config.Field)
 		}
 		spec := *res.Incremental
+		spec.CursorUnit = field.Unit
 		if config.LookbackSeconds < 0 {
 			return nil, fmt.Errorf("httpapi source: incremental %q lookback must be non-negative", resource)
 		}
@@ -1323,7 +1352,7 @@ func (r *incrementalRecordReducer) record(rec record) (record, error) {
 		// before cursor normalization (for example Jira's colon-less
 		// offset) still loads instead of failing the comparator.
 		if spec.Comparator == "time" && seed != "" {
-			normalized, err := timestamps.Normalize(seed)
+			normalized, err := timestamps.NormalizeCursor(seed, spec.CursorUnit)
 			if err != nil {
 				return record{}, fmt.Errorf("incremental %q watermark: seed %q is not a timestamp: %w", rec.Resource, seed, err)
 			}
@@ -1337,7 +1366,7 @@ func (r *incrementalRecordReducer) record(rec record) (record, error) {
 	}
 	if value := firstKey(rec.Key); value != "" {
 		if spec.Comparator == "time" {
-			normalized, err := timestamps.Normalize(value)
+			normalized, err := timestamps.NormalizeCursor(value, spec.CursorUnit)
 			if err != nil {
 				return record{}, fmt.Errorf("incremental %q watermark: %q is not a timestamp: %w", rec.Resource, value, err)
 			}
@@ -1414,23 +1443,6 @@ func (s *incrementalRecordSink) Checkpoint(resource, token string) error {
 	return target.Checkpoint(resource, token)
 }
 
-// Bind opaque state to the manifest and non-secret connection identity. Token
-// credentials may rotate without invalidating a tenant's export continuation.
-func (s *Source) responseCursorIdentity(res manifest.Resource) string {
-	config := map[string]string{}
-	for key, value := range s.connector.creds {
-		if s.connector.manifest.Config[key].Type != "secret" {
-			config[key] = value
-		}
-	}
-	data, _ := json.Marshal(struct {
-		Resource manifest.Resource
-		BaseURL  string
-		Config   map[string]string
-	}{res, s.connector.manifest.Connection.BaseURL, config})
-	return fmt.Sprintf("%x", sha256.Sum256(data))
-}
-
 func (s *Source) planResponseCursor(resource string, res manifest.Resource, previous filament.Checkpoint, config filament.ResourceCursorConfig) (filament.Checkpoint, error) {
 	if config.Field != "" || config.LookbackSeconds != 0 {
 		return nil, fmt.Errorf("incremental %q uses source-managed state", resource)
@@ -1440,9 +1452,20 @@ func (s *Source) planResponseCursor(resource string, res manifest.Resource, prev
 	cols := []string{spec.DurableCheckpointKey()}
 	// Bind saved tokens to the exact request and continuation contract.
 	identity := s.responseCursorIdentity(res)
+	if identity == "" {
+		return nil, fmt.Errorf("incremental %q cannot encode response cursor identity", resource)
+	}
 	cp := checkpoint.KeysetCheckpoint{Mode: checkpoint.ModeIncremental, Cols: cols, Types: []string{"string"}, Meta: map[string]string{"response_cursor": identity}, Shards: []checkpoint.KeysetShard{{Key: watermarkKey(spec.Initial)}}}
-	if old, ok := checkpoint.ParseKeyset(previous); ok && old.Mode == checkpoint.ModeIncremental && slices.Equal(old.Cols, cols) && len(old.Shards) == 1 && old.Meta["response_cursor"] == identity {
-		cp.Shards = old.Shards
+	if previous != nil && len(previous.Raw()) != 0 {
+		old, ok := checkpoint.ParseKeyset(previous)
+		switch {
+		case !ok || old.Mode != checkpoint.ModeIncremental || !slices.Equal(old.Cols, cols) || len(old.Shards) != 1:
+			obs.Logger(s.connector.logger).Warn("discarding incompatible response cursor checkpoint, starting fresh export", "resource", resource)
+		case old.Meta["response_cursor"] == identity || s.matchesLegacyResponseCursor(res, old.Meta["response_cursor"]):
+			cp.Shards = old.Shards
+		default:
+			obs.Logger(s.connector.logger).Warn("response cursor identity changed, discarding saved position and starting fresh export", "resource", resource)
+		}
 	}
 	return cp.ToCheckpoint(resource), nil
 }

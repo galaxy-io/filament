@@ -10,7 +10,7 @@ same methods, and requires Python 3.10 or newer.
 
 ## Installation
 
-Install [filament-py from PyPI](https://pypi.org/project/filament-py/):
+Install [filament-py from PyPI](https://pypi.org/project/filament-py/).
 
 <CodeGroup>
 
@@ -30,7 +30,7 @@ poetry add filament-py
 
 ## Connect
 
-```python
+```python Python
 import os
 
 from filament import Filament
@@ -43,7 +43,7 @@ for connector in filament.connector.list().connectors or []:
     print(connector.name)
 ```
 
-This connects to a server with authentication disabled; see
+This connects to a server with authentication disabled. See
 [Authentication](#authentication) for a deployed server. Request timeouts
 are set with `Filament(..., timeout=30)`, in seconds.
 
@@ -52,13 +52,13 @@ are set with `Filament(..., timeout=30)`, in seconds.
 When the server runs with an identity provider, the SDK authenticates as a
 service account. Create one on the Members page of the web app, or with
 `filament.service_account.create(...)` while signed in as an admin. Both return a
-client id and a client secret; the secret is shown once.
+client id and a client secret. The secret is shown once.
 
 Pass them to the client. It mints an access token through the server and mints
 again as the token nears expiry, so nothing about the identity provider reaches
-your code:
+your code.
 
-```python
+```python Python
 filament = Filament(
     base_url=os.getenv("FILAMENT_URL", "http://localhost:8080"),
     client_id=os.getenv("FILAMENT_CLIENT_ID"),
@@ -73,7 +73,7 @@ authentication disabled, pass neither.
 
 A connector is an available integration, such as `sample` or `stdout`. A
 connection is a configured instance you create using that connector. The
-workflow is:
+workflow is.
 
 1. Create source and sink connections.
 2. Discover the source's resources and select which ones to include.
@@ -83,7 +83,7 @@ workflow is:
 This example routes five rows from each selected sample resource to stdout. It
 requires a running Filament deployment with a working execution backend.
 
-```python
+```python Python
 import os
 from uuid import uuid4
 
@@ -157,7 +157,7 @@ for edge_run in submitted.edge_runs or []:
 ```
 
 `pipeline.create(...)` creates the pipeline's metadata and
-`pipeline.version.create(...)` saves its graph; the backend assigns the version.
+`pipeline.version.create(...)` saves its graph. The backend assigns the version.
 Both steps are required before the first run.
 
 The sample source discovers `users` and `orders`. To route every resource
@@ -174,7 +174,7 @@ The runnable version lives in
 
 `AsyncFilament` exposes the same resource groups and methods.
 
-```python
+```python Python
 import asyncio
 import os
 
@@ -218,11 +218,11 @@ Methods return generated models. `pipeline.create(...)` returns a response whose
 
 Fields omitted by the server are `None`, including lists, so iterate with
 `response.pipelines or []`. Protobuf 64-bit integer fields, such as timestamps and
-record counts, can be decimal strings; use `int(value)` when needed.
+record counts, can be decimal strings. Use `int(value)` when needed.
 
-List methods paginate explicitly:
+List methods paginate explicitly.
 
-```python
+```python Python
 from filament import IngestionV1PaginationRequest
 
 page = filament.pipeline.list(
@@ -237,7 +237,7 @@ full result set.
 
 ## Errors and retries
 
-```python
+```python Python
 from filament.core.api_error import ApiError
 
 try:

@@ -13,10 +13,7 @@ import Button from "@galaxy-io/dls/buttons/Button";
 import ErrorLayout from "@galaxy-io/dls/layout/ErrorLayout";
 import { t } from "@galaxy-io/dls/theme/tokens/t";
 
-import { queryClient } from "@/host/api/queryClient";
-import { transport } from "@/host/api/transport";
-
-import { createGetAuthConfigQueryOptions } from "@/api/queries/auth";
+import { identity } from "@/host/identity/routes";
 
 import { IS_DEBUG } from "@/constants";
 
@@ -56,12 +53,7 @@ const RootComponent: FC = () => {
 };
 
 export const Route = createRootRoute({
-  beforeLoad: async () => {
-    const authConfig = await queryClient.ensureQueryData(
-      createGetAuthConfigQueryOptions({ transport }),
-    );
-    return { authConfig };
-  },
+  beforeLoad: identity.loadConfig,
   errorComponent: RootErrorComponent,
   component: RootComponent,
 });

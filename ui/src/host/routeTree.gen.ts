@@ -19,6 +19,7 @@ import { Route as AppFilamentSourcesRouteImport } from './routes/_app/_filament/
 import { Route as AppFilamentSinksRouteImport } from './routes/_app/_filament/sinks'
 import { Route as AppFilamentObservabilityRouteImport } from './routes/_app/_filament/observability'
 import { Route as AppFilamentSplatRouteImport } from './routes/_app/_filament/$'
+import { Route as AppFilamentSettingsRouteRouteImport } from './routes/_app/_filament/settings/route'
 import { Route as AppFilamentPipelinesIndexRouteImport } from './routes/_app/_filament/pipelines/index'
 import { Route as AppFilamentSettingsTeamRouteImport } from './routes/_app/_filament/settings/team'
 import { Route as AppFilamentSettingsServiceAccountsRouteImport } from './routes/_app/_filament/settings/service-accounts'
@@ -77,6 +78,12 @@ const AppFilamentSplatRoute = AppFilamentSplatRouteImport.update({
   path: '/$',
   getParentRoute: () => AppFilamentRouteRoute,
 } as any)
+const AppFilamentSettingsRouteRoute =
+  AppFilamentSettingsRouteRouteImport.update({
+    id: '/settings',
+    path: '/settings',
+    getParentRoute: () => AppFilamentRouteRoute,
+  } as any)
 const AppFilamentPipelinesIndexRoute =
   AppFilamentPipelinesIndexRouteImport.update({
     id: '/pipelines/',
@@ -84,15 +91,15 @@ const AppFilamentPipelinesIndexRoute =
     getParentRoute: () => AppFilamentRouteRoute,
   } as any)
 const AppFilamentSettingsTeamRoute = AppFilamentSettingsTeamRouteImport.update({
-  id: '/settings/team',
-  path: '/settings/team',
-  getParentRoute: () => AppFilamentRouteRoute,
+  id: '/team',
+  path: '/team',
+  getParentRoute: () => AppFilamentSettingsRouteRoute,
 } as any)
 const AppFilamentSettingsServiceAccountsRoute =
   AppFilamentSettingsServiceAccountsRouteImport.update({
-    id: '/settings/service-accounts',
-    path: '/settings/service-accounts',
-    getParentRoute: () => AppFilamentRouteRoute,
+    id: '/service-accounts',
+    path: '/service-accounts',
+    getParentRoute: () => AppFilamentSettingsRouteRoute,
   } as any)
 const AppFilamentPipelinesIdRoute = AppFilamentPipelinesIdRouteImport.update({
   id: '/pipelines/$id',
@@ -129,6 +136,7 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
   '/invite/$token': typeof InviteTokenRoute
+  '/settings': typeof AppFilamentSettingsRouteRouteWithChildren
   '/$': typeof AppFilamentSplatRoute
   '/observability': typeof AppFilamentObservabilityRoute
   '/sinks': typeof AppFilamentSinksRoute
@@ -147,6 +155,7 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
   '/invite/$token': typeof InviteTokenRoute
+  '/settings': typeof AppFilamentSettingsRouteRouteWithChildren
   '/$': typeof AppFilamentSplatRoute
   '/observability': typeof AppFilamentObservabilityRoute
   '/sinks': typeof AppFilamentSinksRoute
@@ -166,6 +175,7 @@ export interface FileRoutesById {
   '/register': typeof RegisterRoute
   '/_app/_filament': typeof AppFilamentRouteRouteWithChildren
   '/invite/$token': typeof InviteTokenRoute
+  '/_app/_filament/settings': typeof AppFilamentSettingsRouteRouteWithChildren
   '/_app/_filament/$': typeof AppFilamentSplatRoute
   '/_app/_filament/observability': typeof AppFilamentObservabilityRoute
   '/_app/_filament/sinks': typeof AppFilamentSinksRoute
@@ -187,6 +197,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/register'
     | '/invite/$token'
+    | '/settings'
     | '/$'
     | '/observability'
     | '/sinks'
@@ -205,6 +216,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/register'
     | '/invite/$token'
+    | '/settings'
     | '/$'
     | '/observability'
     | '/sinks'
@@ -223,6 +235,7 @@ export interface FileRouteTypes {
     | '/register'
     | '/_app/_filament'
     | '/invite/$token'
+    | '/_app/_filament/settings'
     | '/_app/_filament/$'
     | '/_app/_filament/observability'
     | '/_app/_filament/sinks'
@@ -317,6 +330,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppFilamentSplatRouteImport
       parentRoute: typeof AppFilamentRouteRoute
     }
+    '/_app/_filament/settings': {
+      id: '/_app/_filament/settings'
+      path: '/settings'
+      fullPath: '/settings'
+      preLoaderRoute: typeof AppFilamentSettingsRouteRouteImport
+      parentRoute: typeof AppFilamentRouteRoute
+    }
     '/_app/_filament/pipelines/': {
       id: '/_app/_filament/pipelines/'
       path: '/pipelines'
@@ -326,17 +346,17 @@ declare module '@tanstack/react-router' {
     }
     '/_app/_filament/settings/team': {
       id: '/_app/_filament/settings/team'
-      path: '/settings/team'
+      path: '/team'
       fullPath: '/settings/team'
       preLoaderRoute: typeof AppFilamentSettingsTeamRouteImport
-      parentRoute: typeof AppFilamentRouteRoute
+      parentRoute: typeof AppFilamentSettingsRouteRoute
     }
     '/_app/_filament/settings/service-accounts': {
       id: '/_app/_filament/settings/service-accounts'
-      path: '/settings/service-accounts'
+      path: '/service-accounts'
       fullPath: '/settings/service-accounts'
       preLoaderRoute: typeof AppFilamentSettingsServiceAccountsRouteImport
-      parentRoute: typeof AppFilamentRouteRoute
+      parentRoute: typeof AppFilamentSettingsRouteRoute
     }
     '/_app/_filament/pipelines/$id': {
       id: '/_app/_filament/pipelines/$id'
@@ -376,6 +396,23 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface AppFilamentSettingsRouteRouteChildren {
+  AppFilamentSettingsServiceAccountsRoute: typeof AppFilamentSettingsServiceAccountsRoute
+  AppFilamentSettingsTeamRoute: typeof AppFilamentSettingsTeamRoute
+}
+
+const AppFilamentSettingsRouteRouteChildren: AppFilamentSettingsRouteRouteChildren =
+  {
+    AppFilamentSettingsServiceAccountsRoute:
+      AppFilamentSettingsServiceAccountsRoute,
+    AppFilamentSettingsTeamRoute: AppFilamentSettingsTeamRoute,
+  }
+
+const AppFilamentSettingsRouteRouteWithChildren =
+  AppFilamentSettingsRouteRoute._addFileChildren(
+    AppFilamentSettingsRouteRouteChildren,
+  )
+
 interface AppFilamentPipelinesIdRouteChildren {
   AppFilamentPipelinesIdCanvasRoute: typeof AppFilamentPipelinesIdCanvasRoute
   AppFilamentPipelinesIdHistoryRoute: typeof AppFilamentPipelinesIdHistoryRoute
@@ -397,27 +434,24 @@ const AppFilamentPipelinesIdRouteWithChildren =
   )
 
 interface AppFilamentRouteRouteChildren {
+  AppFilamentSettingsRouteRoute: typeof AppFilamentSettingsRouteRouteWithChildren
   AppFilamentSplatRoute: typeof AppFilamentSplatRoute
   AppFilamentObservabilityRoute: typeof AppFilamentObservabilityRoute
   AppFilamentSinksRoute: typeof AppFilamentSinksRoute
   AppFilamentSourcesRoute: typeof AppFilamentSourcesRoute
   AppFilamentIndexRoute: typeof AppFilamentIndexRoute
   AppFilamentPipelinesIdRoute: typeof AppFilamentPipelinesIdRouteWithChildren
-  AppFilamentSettingsServiceAccountsRoute: typeof AppFilamentSettingsServiceAccountsRoute
-  AppFilamentSettingsTeamRoute: typeof AppFilamentSettingsTeamRoute
   AppFilamentPipelinesIndexRoute: typeof AppFilamentPipelinesIndexRoute
 }
 
 const AppFilamentRouteRouteChildren: AppFilamentRouteRouteChildren = {
+  AppFilamentSettingsRouteRoute: AppFilamentSettingsRouteRouteWithChildren,
   AppFilamentSplatRoute: AppFilamentSplatRoute,
   AppFilamentObservabilityRoute: AppFilamentObservabilityRoute,
   AppFilamentSinksRoute: AppFilamentSinksRoute,
   AppFilamentSourcesRoute: AppFilamentSourcesRoute,
   AppFilamentIndexRoute: AppFilamentIndexRoute,
   AppFilamentPipelinesIdRoute: AppFilamentPipelinesIdRouteWithChildren,
-  AppFilamentSettingsServiceAccountsRoute:
-    AppFilamentSettingsServiceAccountsRoute,
-  AppFilamentSettingsTeamRoute: AppFilamentSettingsTeamRoute,
   AppFilamentPipelinesIndexRoute: AppFilamentPipelinesIndexRoute,
 }
 

@@ -108,9 +108,11 @@ type pgAnchor struct {
 // pgProgress is where the next window starts, the cursor's opaque token. Owed,
 // when set, is the first block whose changed rows are not merged yet.
 type pgProgress struct {
-	Rel  int      `json:"rel"`
-	Next int      `json:"next"`
-	Owed *pgBlock `json:"owed,omitempty"`
+	// The final window can see changes the log has yet to deliver.
+	CopyThrough pglogrepl.LSN `json:"copy_through,omitempty"`
+	Rel         int           `json:"rel"`
+	Next        int           `json:"next"`
+	Owed        *pgBlock      `json:"owed,omitempty"`
 }
 
 type pgBlock struct {
@@ -287,7 +289,9 @@ func (b *baselineWork) settled(snap pgSnapshot) {
 // waits for its first window, which can be as long as another transaction
 // stays open.
 func (s *walSession) boundRecent(ctx context.Context) error {
-	if s.baseline == nil || len(s.baseline.recent) < maxRecent {
+	// The repair snapshot may hold the pool's only connection. A fresh
+	// visibility check can wait until the guarded merge ends.
+	if s.repair != nil || s.baseline == nil || len(s.baseline.recent) < maxRecent {
 		return nil
 	}
 	var text string
@@ -359,7 +363,10 @@ func (s *Source) planBaselines(ctx context.Context, opts filament.StreamOpenOpts
 
 // unanchor drops a table's WAL until its baseline is anchored.
 func (r *pgCDCRun) unanchor(table string) {
-	r.floors[table] = unanchoredFloor
+	if t := r.tracked[table]; t != nil {
+		t.anchorID, t.copyThrough = "", 0
+	}
+	r.floors[table] = cdcPosition{commit: unanchoredFloor}
 	delete(r.anchors, table)
 }
 
@@ -369,7 +376,13 @@ func (r *pgCDCRun) anchor(table string, c baselineCursor) error {
 	if err != nil {
 		return err
 	}
-	r.floors[table], r.anchors[table] = point, snap
+	r.floors[table], r.anchors[table] = cdcPosition{commit: point}, snap
+	if t := r.tracked[table]; t != nil {
+		t.anchorID, t.copyThrough = c.ID, c.CopyThrough
+		if !c.Done {
+			t.copyThrough = unanchoredFloor
+		}
+	}
 	return nil
 }
 
@@ -405,6 +418,13 @@ func (s *walSession) ReadWindow(ctx context.Context, w *streamkit.BaselineWindow
 	}
 	if next.Owed == nil && next.Rel >= len(next.Relations) {
 		next.Done = true
+		if s.decoder.partialUpdates[w.Table] {
+			next.CopyThrough, err = insertLSN(ctx, s.source.pool)
+			if err != nil {
+				return streamkit.BaselineCursor{}, err
+			}
+		}
+		s.decoder.tracked[w.Table].copyThrough = next.CopyThrough
 		s.baseline.finished(w.Table)
 	}
 	return next.generic()
@@ -619,8 +639,17 @@ func pin(ctx context.Context, tx pgx.Tx, relation baselineRelation) (bool, error
 // one. It waits as long as that takes: a session that gave up would be replaced
 // by one that does not know which transactions to wait for.
 func (s *walSession) windowSnapshot(ctx context.Context) (*snapshot, string, error) {
+	snap, text, err := s.source.snapshotSeeing(ctx, s.baseline.recent)
+	if err == nil {
+		s.baseline.recent = s.baseline.recent[:0]
+	}
+	return snap, text, err
+}
+
+// snapshotSeeing waits for each decoded transaction to become visible.
+func (s *Source) snapshotSeeing(ctx context.Context, xids []uint32) (*snapshot, string, error) {
 	for {
-		snap, err := s.source.openSnapshot(ctx)
+		snap, err := s.openSnapshot(ctx)
 		if err != nil {
 			return nil, "", err
 		}
@@ -634,8 +663,7 @@ func (s *walSession) windowSnapshot(ctx context.Context) (*snapshot, string, err
 			snap.close(ctx)
 			return nil, "", err
 		}
-		if !slices.ContainsFunc(s.baseline.recent, func(x uint32) bool { return !parsed.sees(x) }) {
-			s.baseline.recent = s.baseline.recent[:0]
+		if !slices.ContainsFunc(xids, func(x uint32) bool { return !parsed.sees(x) }) {
 			return snap, text, nil
 		}
 		snap.close(ctx)

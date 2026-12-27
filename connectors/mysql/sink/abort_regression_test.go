@@ -39,7 +39,7 @@ func TestAbortAttemptsEveryReplacement(t *testing.T) {
 	s := New()
 	s.db = db
 	s.policies = map[string]filament.WritePolicy{"": filament.IngestionFullReplace.WritePolicy()}
-	s.tables = map[string]*table{"broken_a": {qualified: "broken_a"}, "broken_b": {qualified: "broken_b"}, "healthy": {qualified: "healthy"}, "resumable": {qualified: "resumable", resumable: true}}
+	s.tables = map[string]*table{"pending": {qualified: "pending", replacementPending: true}, "broken_a": {qualified: "broken_a"}, "broken_b": {qualified: "broken_b"}, "healthy": {qualified: "healthy"}, "resumable": {qualified: "resumable", resumable: true}}
 	err := s.Abort(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "broken_a") || !strings.Contains(err.Error(), "broken_b") {
 		t.Fatalf("lost cleanup failures: %v", err)
@@ -48,6 +48,9 @@ func TestAbortAttemptsEveryReplacement(t *testing.T) {
 		if d.calls["TRUNCATE "+name] != 1 {
 			t.Fatalf("cleanup skipped %s", name)
 		}
+	}
+	if d.calls["TRUNCATE pending"] != 0 {
+		t.Fatal("cleared snapshot before review finished")
 	}
 	if d.calls["TRUNCATE resumable"] != 0 {
 		t.Fatal("truncated resumable table")

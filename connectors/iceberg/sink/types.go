@@ -15,6 +15,7 @@ import (
 	iceberg "github.com/apache/iceberg-go"
 	"github.com/google/uuid"
 
+	conformance "github.com/galaxy-io/filament/conform"
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
@@ -60,6 +61,35 @@ const (
 	defaultDecimalPrec  = 38
 	defaultDecimalScale = 9
 )
+
+// typeProfile is what Iceberg's types hold that the engine's do not match:
+// no int16, and a decimal of at most 38 digits with a declared precision.
+// The pipeline fits batches and schemas to it before the sink sees them.
+// Iceberg floats hold NaN and the infinities. A date or timestamp is a count
+// from the epoch with no calendar bound, so the infinity sentinels land as
+// the extreme values they travel as. A time stops before 24:00, a string is
+// valid UTF-8 and a uuid parses its value.
+var typeProfile = conformance.Profile{Types: map[rowmodel.LogicalType][]conformance.Constraint{
+	rowmodel.LogicalInt16:       {conformance.LandsAs{Logical: rowmodel.LogicalInt32}},
+	rowmodel.LogicalInt32:       {conformance.Number{}},
+	rowmodel.LogicalInt64:       {conformance.Number{}},
+	rowmodel.LogicalFloat32:     {conformance.Float{NaN: true, Infinity: true}, conformance.Number{}},
+	rowmodel.LogicalFloat64:     {conformance.Float{NaN: true, Infinity: true}, conformance.Number{}},
+	rowmodel.LogicalDate:        {conformance.Temporal{Infinity: true}},
+	rowmodel.LogicalTime:        {conformance.Day},
+	rowmodel.LogicalTimestamp:   {conformance.Temporal{Infinity: true}},
+	rowmodel.LogicalTimestampTZ: {conformance.Temporal{Infinity: true}},
+	rowmodel.LogicalString:      {conformance.Text{NUL: true}},
+	rowmodel.LogicalArray:       {conformance.Text{NUL: true}},
+	rowmodel.LogicalUnknown:     {conformance.Text{NUL: true}},
+	rowmodel.LogicalJSON:        {conformance.Text{NUL: true}},
+	rowmodel.LogicalUUID:        {conformance.UUID{}},
+	rowmodel.LogicalBytes:       {conformance.Binary{}},
+	rowmodel.LogicalDecimal: {conformance.Decimal{
+		MaxPrecision: 38, MaxScale: 38,
+		DefaultPrecision: defaultDecimalPrec, DefaultScale: defaultDecimalScale,
+	}},
+}}
 
 // conform rebuilds rows in the table's Arrow schema (field ids in metadata, the
 // Iceberg storage types): columns already of the right type are shared, the few

@@ -13,7 +13,25 @@ for one organization. It is built with an
 Its resources are stable, though future releases may add columns.
 It targets API version `2022-11-28`.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **GitHub** and select **Connect**. Fill in the settings below and create the connection.
+
+    <img className="shot" src="/images/screenshots/form-source-github.png" alt="The GitHub source connection form" />
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-github --source-connector github
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -21,6 +39,7 @@ It targets API version `2022-11-28`.
 | `organization` | Connection | | Required. GitHub organization login. |
 
 ## Resources
+
 
 `repositories` lists all repositories in the organization. For every
 repository, Filament then requests its issues and pull requests and adds the
@@ -30,20 +49,21 @@ issues endpoint also returns pull requests, so issue rows retain a
 
 Additional resources cover comments, reactions, releases, code, members, teams,
 Actions, deployments, traffic, statistics, Projects, security, and Discussions.
-Only selected resources are emitted; their parents are scanned as needed.
+Only selected resources are emitted. Their parents are scanned as needed.
 The picker defaults to repositories, repository details, star history, forks,
 issues, pull requests, issue and review comments, labels, milestones,
 contributors, and languages. All other resources are opt-in.
 `stargazers` includes `starred_at`. Actual watchers are subscribers, counted by
-`repository_details.subscribers_count`; GitHub's `watchers_count` counts stars.
+`repository_details.subscribers_count`. GitHub's `watchers_count` counts stars.
 
 ## Modes
+
 
 All resources support full reads. If interrupted, a full read of a top-level
 resource resumes after its last completed page.
 
 `issues`, `issue_comments`, and `pull_request_review_comments` support
-incremental reads:
+incremental reads.
 
 | | |
 |---|---|
@@ -63,24 +83,25 @@ Use full replace for current membership such as stars and watchers, and for
 keyless `issue_timeline` rows. Use full upsert for `traffic_views` and
 `traffic_clones` to retain history beyond GitHub's 14-day window.
 
-## Behavior
+## Go deeper
 
-- **Auth**: bearer token from `token` on every request, with read permissions
-  for selected resources. Teams require Organization Members read access; star
-  and watcher identities require repository admin or collaborator access.
-  Restricted identity listings can be empty.
-- **Pagination**: RFC 5988 `Link` headers (`rel="next"`), with `per_page=100`
-  set as a default query parameter. Star history uses 30; Discussions use
-  GraphQL cursors.
-- **API version**: pinned via `X-GitHub-Api-Version: 2022-11-28`, so response
-  fields do not change with GitHub's rolling default.
-- **Rate limiting**: one request per second, with manifest-defined throttling
-  rules honoring `Retry-After` and configured budget-reset headers.
-- **Statistics**: pending responses are retried; results preserve their native
-  JSON shape. GitHub's endpoint-specific history and size limits still apply.
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | Bearer token from `token` on every request, with read permissions for selected resources. Teams require Organization Members read access. Star and watcher identities require repository admin or collaborator access. Restricted identity listings can be empty. |
+| **Pagination** | RFC 5988 `Link` headers (`rel="next"`), with `per_page=100` set as a default query parameter. Star history uses 30; Discussions use GraphQL cursors. |
+| **API version** | Pinned via `X-GitHub-Api-Version: 2022-11-28`, so response fields do not change with GitHub's rolling default. |
+| **Rate limiting** | One request per second, with manifest-defined throttling rules honoring `Retry-After` and configured budget-reset headers. |
+| **Statistics** | Pending responses are retried. Results preserve their native JSON shape. GitHub's endpoint-specific history and size limits still apply. |
 - Every resource carries a `raw` remainder column preserving fields the
   manifest does not project.
 
+</Accordion>
+</AccordionGroup>
+
 ## Related guides
+
 
 - [Sync GitHub to Postgres](https://www.getgalaxy.io/articles/best-way-to-sync-github-to-postgres-2026)

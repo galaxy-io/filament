@@ -1,0 +1,56 @@
+---
+title: "Replication mode reference"
+sidebarTitle: "Replication modes"
+description: "Every supported read and write pairing, the defaults, and the columns Filament adds."
+---
+
+For how to choose a mode, see [Replication modes](/pages/guides/concepts/replication-modes).
+
+## Supported pairings
+
+Each read and write pair resolves to one ingestion type. You need these names when you use the API or build a connector.
+
+| Ingestion type | Needs a primary key | Checkpoint is saved |
+| --- | --- | --- |
+| `full_replace` | No | Never |
+| `full_append` | No | Never |
+| `full_upsert` | Yes | After each written batch |
+| `incremental_append` | No | After each written batch |
+| `incremental_upsert` | Yes | After each written batch |
+| `incremental_delete` | Yes | After each written batch |
+| `cdc_append` | Yes | After the sink commits |
+| `cdc_merge` | Yes | After the sink commits |
+
+`incremental_delete` pairs an incremental read with the `delete` write mode, which only some sinks support.
+
+Filament checks the source policy, the sink's capabilities, primary keys and the cursor setting when it resolves the plan. A connector that advertises a mode still has to pass those checks.
+
+## Defaults
+
+| Read mode | Default write mode | Notes |
+| --- | --- | --- |
+| Full or incremental | `upsert` | A resource with no primary key uses `append` in the same route. The sink must support append for it. |
+| CDC | `append` | Can be set to `merge`. The key rules stay the same. |
+
+Rows with no key accumulate under append, including when a full read runs again. Choose `replace` when you need a fresh snapshot.
+
+## Which row wins in an upsert
+
+| Read mode | The newer row is decided by |
+| --- | --- |
+| Incremental | The cursor column. With no cursor chosen, Filament can use the connector's recommendation. |
+| Full | Insert order |
+
+A checkpoint decides where reading resumes. The rule above decides which row wins at the destination.
+
+## Columns Filament adds
+
+Filament reserves the `_filament_` prefix.
+
+| Added to | Columns |
+| --- | --- |
+| Every replicated row | The run ID and the run's start time |
+| CDC rows | The operation, the source position and the sequence |
+
+- These columns are nullable, so an existing destination can change without rewriting older rows.
+- A source column that uses a reserved name is rejected. It is never overwritten.

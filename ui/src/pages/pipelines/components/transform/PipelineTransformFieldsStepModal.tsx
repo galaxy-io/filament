@@ -1,9 +1,9 @@
 import { type FC, useState } from "react";
 
+import { useOverlaySession } from "@galaxy-io/dls/hooks/useOverlaySession";
+
 import { usePipelineTransformFieldsState } from "@/pages/pipelines/components/transform/PipelineTransformFieldsProvider";
 import PipelineTransformFieldsStepModalContent from "@/pages/pipelines/components/transform/PipelineTransformFieldsStepModalContent";
-
-import { useOverlaySession } from "@/hooks/useOverlaySession";
 
 const PipelineTransformFieldsStepModal: FC = () => {
   const { draft } = usePipelineTransformFieldsState();

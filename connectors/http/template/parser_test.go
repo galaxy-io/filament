@@ -67,7 +67,10 @@ func TestParseAndRender(t *testing.T) {
 
 func TestDefaultFilter(t *testing.T) {
 	scope := Scope{
-		Config: map[string]string{"existing": "real-value"},
+		Config: map[string]string{
+			"existing": "real-value",
+			"empty":    "",
+		},
 	}
 
 	t.Run("applies default when key is missing", func(t *testing.T) {
@@ -77,6 +80,26 @@ func TestDefaultFilter(t *testing.T) {
 		}
 		if got != "fallback-val" {
 			t.Errorf("got %q, want %q", got, "fallback-val")
+		}
+	})
+
+	t.Run("applies default when key is empty string", func(t *testing.T) {
+		got, err := Render(`{{ config.empty | default "2026-01-01" }}`, scope)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got != "2026-01-01" {
+			t.Errorf("got %q, want %q", got, "2026-01-01")
+		}
+	})
+
+	t.Run("chained default keeps first non-empty value", func(t *testing.T) {
+		got, err := Render(`{{ config.missing | default "first" | default "second" }}`, scope)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got != "first" {
+			t.Errorf("got %q, want %q", got, "first")
 		}
 	})
 
@@ -297,6 +320,63 @@ func TestChainedFilters(t *testing.T) {
 	})
 }
 
+func TestURLEncodeFilter(t *testing.T) {
+	scope := Scope{
+		Parent: map[string]string{
+			"site_url": "https://www.example.com/",
+			"domain":   "sc-domain:example.com",
+		},
+		Config: map[string]string{
+			"query": "hello world/test",
+		},
+	}
+
+	tests := []struct {
+		name    string
+		tmpl    string
+		want    string
+		wantErr bool
+	}{
+		{
+			name: "URL-prefix site",
+			tmpl: "/webmasters/v3/sites/{{ parent.site_url | url_encode }}/sitemaps",
+			want: "/webmasters/v3/sites/https%3A%2F%2Fwww.example.com%2F/sitemaps",
+		},
+		{
+			name: "domain property site",
+			tmpl: "/webmasters/v3/sites/{{ parent.domain | url_encode }}/searchAnalytics/query",
+			want: "/webmasters/v3/sites/sc-domain%3Aexample.com/searchAnalytics/query",
+		},
+		{
+			name: "spaces encoded as %20",
+			tmpl: "/search?q={{ config.query | url_encode }}",
+			want: "/search?q=hello%20world%2Ftest",
+		},
+		{
+			name: "default and url_encode chained",
+			tmpl: `{{ config.missing | default "https://fallback.com/path" | url_encode }}`,
+			want: "https%3A%2F%2Ffallback.com%2Fpath",
+		},
+		{
+			name:    "missing key errors",
+			tmpl:    "{{ parent.missing | url_encode }}",
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := Render(tt.tmpl, scope)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Render(%q) error = %v, wantErr %v", tt.tmpl, err, tt.wantErr)
+			}
+			if !tt.wantErr && got != tt.want {
+				t.Errorf("Render(%q) = %q, want %q", tt.tmpl, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestFilterSyntaxErrors(t *testing.T) {
 	tests := []struct {
 		name string
@@ -321,6 +401,10 @@ func TestFilterSyntaxErrors(t *testing.T) {
 		{
 			name: "basename with arguments rejected",
 			tmpl: `{{ config.key | basename "arg" }}`,
+		},
+		{
+			name: "url_encode with arguments rejected",
+			tmpl: `{{ config.key | url_encode "arg" }}`,
 		},
 	}
 

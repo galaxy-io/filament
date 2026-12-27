@@ -133,7 +133,7 @@ func (q *Queries) DeleteScheduleScheduledRuns(ctx context.Context, arg DeleteSch
 }
 
 const loadRun = `-- name: LoadRun :one
-SELECT id, tenant_id, coalesce(schedule_id::text, '')::text AS schedule_id, status, request, records, bytes, created_at, scheduled_at, requested_at, started_at, ended_at, updated_at, coalesce(error, '')::text AS error, cpu_seconds, memory_peak_bytes
+SELECT id, tenant_id, coalesce(schedule_id::text, '')::text AS schedule_id, status, request, records, bytes, created_at, scheduled_at, requested_at, started_at, ended_at, updated_at, coalesce(error, '')::text AS error, cpu_seconds, memory_peak_bytes, resume_command_seq
 FROM runs WHERE tenant_id = $1 AND id = $2
 `
 
@@ -143,22 +143,23 @@ type LoadRunParams struct {
 }
 
 type LoadRunRow struct {
-	ID              string
-	TenantID        string
-	ScheduleID      string
-	Status          int16
-	Request         []byte
-	Records         int64
-	Bytes           int64
-	CreatedAt       pgtype.Timestamptz
-	ScheduledAt     pgtype.Timestamptz
-	RequestedAt     pgtype.Timestamptz
-	StartedAt       pgtype.Timestamptz
-	EndedAt         pgtype.Timestamptz
-	UpdatedAt       pgtype.Timestamptz
-	Error           string
-	CpuSeconds      float64
-	MemoryPeakBytes int64
+	ID               string
+	TenantID         string
+	ScheduleID       string
+	Status           int16
+	Request          []byte
+	Records          int64
+	Bytes            int64
+	CreatedAt        pgtype.Timestamptz
+	ScheduledAt      pgtype.Timestamptz
+	RequestedAt      pgtype.Timestamptz
+	StartedAt        pgtype.Timestamptz
+	EndedAt          pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	Error            string
+	CpuSeconds       float64
+	MemoryPeakBytes  int64
+	ResumeCommandSeq int64
 }
 
 func (q *Queries) LoadRun(ctx context.Context, arg LoadRunParams) (*LoadRunRow, error) {
@@ -181,6 +182,7 @@ func (q *Queries) LoadRun(ctx context.Context, arg LoadRunParams) (*LoadRunRow, 
 		&i.Error,
 		&i.CpuSeconds,
 		&i.MemoryPeakBytes,
+		&i.ResumeCommandSeq,
 	)
 	return &i, err
 }
@@ -212,13 +214,15 @@ UPDATE runs SET
     started_at = NULL,
     ended_at = NULL,
     error = NULL,
+    resume_command_seq = $3,
     updated_at = now()
-WHERE tenant_id = $3 AND id = $4
+WHERE tenant_id = $4 AND id = $5
 `
 
 type ResetRunExecutionParams struct {
 	Status           int16
 	PreserveProgress bool
+	ResumeCommandSeq int64
 	TenantID         string
 	RunID            string
 }
@@ -227,6 +231,7 @@ func (q *Queries) ResetRunExecution(ctx context.Context, arg ResetRunExecutionPa
 	_, err := q.db.Exec(ctx, resetRunExecution,
 		arg.Status,
 		arg.PreserveProgress,
+		arg.ResumeCommandSeq,
 		arg.TenantID,
 		arg.RunID,
 	)
@@ -308,6 +313,7 @@ const transitionRun = `-- name: TransitionRun :exec
 UPDATE runs SET
     status = $1,
     ended_at = CASE WHEN $2::boolean THEN coalesce(ended_at, now()) ELSE ended_at END,
+    resume_command_seq = 0,
     updated_at = now()
 WHERE tenant_id = $3 AND id = $4
 `

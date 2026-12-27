@@ -1,0 +1,443 @@
+resources:
+  - name: locations
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, audit, remainder]
+    body:
+      encoding: json
+      template:
+        object: company-config/location
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - name
+          - status
+          - startDate
+          - endDate
+          - reportTitle
+          - locationType
+          - baseCurrency
+          - parent.key
+          - manager.key
+          - entity.key
+        orderBy: [{key: asc}]
+    incremental:
+      cursor_field: modified_at
+      checkpoint_key: locations.modified_at
+      inject_into: body
+      start_param: filters
+      body_value: [{$gte: {audit.modifiedDateTime: "{{ state.value }}"}}]
+      comparator: time
+      overlap_seconds: 300
+      commit_on_complete: true
+    fields:
+      name: string?
+      status: string?
+      start_date: {path: startDate, type: date, nullable: true}
+      end_date: {path: endDate, type: date, nullable: true}
+      report_title: {path: reportTitle, type: string, nullable: true}
+      location_type: {path: locationType, type: string, nullable: true}
+      base_currency: {path: baseCurrency, type: string, nullable: true}
+      parent_key: {path: parent\.key, type: string, nullable: true}
+      manager_key: {path: manager\.key, type: string, nullable: true}
+      entity_key: {path: entity\.key, type: string, nullable: true}
+  - name: departments
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, audit, remainder]
+    body:
+      encoding: json
+      template:
+        object: company-config/department
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - name
+          - status
+          - reportTitle
+          - parent.key
+          - supervisor.key
+        orderBy: [{key: asc}]
+    incremental:
+      cursor_field: modified_at
+      checkpoint_key: departments.modified_at
+      inject_into: body
+      start_param: filters
+      body_value: [{$gte: {audit.modifiedDateTime: "{{ state.value }}"}}]
+      comparator: time
+      overlap_seconds: 300
+      commit_on_complete: true
+    fields:
+      name: string?
+      status: string?
+      report_title: {path: reportTitle, type: string, nullable: true}
+      parent_key: {path: parent\.key, type: string, nullable: true}
+      supervisor_key: {path: supervisor\.key, type: string, nullable: true}
+  - name: entities
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, audit, remainder]
+    body:
+      encoding: json
+      template:
+        object: company-config/entity
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - name
+          - status
+          - startDate
+          - endDate
+          - isRoot
+          - firstFiscalMonth
+          - accountingType
+          - operatingCountry
+          - baseCurrency.key
+          - customer.key
+          - vendor.key
+          - unrecoverableTaxAccount.key
+          - interEntityPayableGLAccount.key
+          - interEntityReceivableGLAccount.key
+          - manager.key
+          - baseCurrency.href
+          - baseCurrency.id
+        orderBy: [{key: asc}]
+    incremental:
+      cursor_field: modified_at
+      checkpoint_key: entities.modified_at
+      inject_into: body
+      start_param: filters
+      body_value: [{$gte: {audit.modifiedDateTime: "{{ state.value }}"}}]
+      comparator: time
+      overlap_seconds: 300
+      commit_on_complete: true
+    fields:
+      name: string?
+      status: string?
+      start_date: {path: startDate, type: date, nullable: true}
+      end_date: {path: endDate, type: date, nullable: true}
+      is_root: {path: isRoot, type: bool, nullable: true}
+      first_fiscal_month: {path: firstFiscalMonth, type: string, nullable: true}
+      accounting_type: {path: accountingType, type: string, nullable: true}
+      operating_country: {path: operatingCountry, type: string, nullable: true}
+      base_currency_key: {path: baseCurrency\.key, type: string, nullable: true}
+      customer_key: {path: customer\.key, type: string, nullable: true}
+      vendor_key: {path: vendor\.key, type: string, nullable: true}
+      unrecoverable_tax_account_key: {path: unrecoverableTaxAccount\.key, type: string, nullable: true}
+      inter_entity_payable_gl_account_key: {path: interEntityPayableGLAccount\.key, type: string, nullable: true}
+      inter_entity_receivable_gl_account_key: {path: interEntityReceivableGLAccount\.key, type: string, nullable: true}
+      manager_key: {path: manager\.key, type: string, nullable: true}
+      base_currency_href: {path: baseCurrency\.href, type: string, nullable: true}
+      base_currency_id: {path: baseCurrency\.id, type: string, nullable: true}
+  - name: classes
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, audit, remainder]
+    body:
+      encoding: json
+      template:
+        object: company-config/class
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - name
+          - status
+          - description
+          - entity.key
+          - parent.key
+        orderBy: [{key: asc}]
+    incremental:
+      cursor_field: modified_at
+      checkpoint_key: classes.modified_at
+      inject_into: body
+      start_param: filters
+      body_value: [{$gte: {audit.modifiedDateTime: "{{ state.value }}"}}]
+      comparator: time
+      overlap_seconds: 300
+      commit_on_complete: true
+    fields:
+      name: string?
+      status: string?
+      description: string?
+      entity_key: {path: entity\.key, type: string, nullable: true}
+      parent_key: {path: parent\.key, type: string, nullable: true}
+  - name: employees
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, audit, remainder]
+    body:
+      encoding: json
+      template:
+        object: company-config/employee
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - name
+          - status
+          - startDate
+          - endDate
+          - jobTitle
+          - preferredPaymentMethod
+          - manager.key
+          - location.key
+          - department.key
+          - class.key
+          - defaultCustomer.key
+          - defaultItem.key
+          - defaultVendor.key
+          - defaultTimeAllocation.key
+          - defaultExpenseDistribution.key
+          - primaryContact.key
+          - employeeType.key
+          - earningType.key
+          - employeePosition.key
+          - associatedVendor.key
+          - entity.key
+        orderBy: [{key: asc}]
+    incremental:
+      cursor_field: modified_at
+      checkpoint_key: employees.modified_at
+      inject_into: body
+      start_param: filters
+      body_value: [{$gte: {audit.modifiedDateTime: "{{ state.value }}"}}]
+      comparator: time
+      overlap_seconds: 300
+      commit_on_complete: true
+    fields:
+      name: string?
+      status: string?
+      start_date: {path: startDate, type: date, nullable: true}
+      end_date: {path: endDate, type: date, nullable: true}
+      job_title: {path: jobTitle, type: string, nullable: true}
+      preferred_payment_method: {path: preferredPaymentMethod, type: string, nullable: true}
+      manager_key: {path: manager\.key, type: string, nullable: true}
+      location_key: {path: location\.key, type: string, nullable: true}
+      department_key: {path: department\.key, type: string, nullable: true}
+      class_key: {path: class\.key, type: string, nullable: true}
+      default_customer_key: {path: defaultCustomer\.key, type: string, nullable: true}
+      default_item_key: {path: defaultItem\.key, type: string, nullable: true}
+      default_vendor_key: {path: defaultVendor\.key, type: string, nullable: true}
+      default_time_allocation_key: {path: defaultTimeAllocation\.key, type: string, nullable: true}
+      default_expense_distribution_key: {path: defaultExpenseDistribution\.key, type: string, nullable: true}
+      primary_contact_key: {path: primaryContact\.key, type: string, nullable: true}
+      employee_type_key: {path: employeeType\.key, type: string, nullable: true}
+      earning_type_key: {path: earningType\.key, type: string, nullable: true}
+      employee_position_key: {path: employeePosition\.key, type: string, nullable: true}
+      associated_vendor_key: {path: associatedVendor\.key, type: string, nullable: true}
+      entity_key: {path: entity\.key, type: string, nullable: true}
+  - name: currencies
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, timestamps, remainder]
+    body:
+      encoding: json
+      template:
+        object: company-config/txn-currency
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - name
+          - isoCode
+          - currencyType
+          - unit
+          - subUnit
+          - symbol
+        orderBy: [{key: asc}]
+    fields:
+      name: string?
+      iso_code: {path: isoCode, type: string, nullable: true}
+      currency_type: {path: currencyType, type: string, nullable: true}
+      unit: string?
+      sub_unit: {path: subUnit, type: string, nullable: true}
+      symbol: string?
+  - name: exchange_rates
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, audit, remainder]
+    body:
+      encoding: json
+      template:
+        object: company-config/exchange-rate
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - fromCurrency
+          - toCurrency
+          - exchangeRateType.key
+        orderBy: [{key: asc}]
+    incremental:
+      cursor_field: modified_at
+      checkpoint_key: exchange_rates.modified_at
+      inject_into: body
+      start_param: filters
+      body_value: [{$gte: {audit.modifiedDateTime: "{{ state.value }}"}}]
+      comparator: time
+      overlap_seconds: 300
+      commit_on_complete: true
+    fields:
+      from_currency: {path: fromCurrency, type: string, nullable: true}
+      to_currency: {path: toCurrency, type: string, nullable: true}
+      exchange_rate_type_key: {path: exchangeRateType\.key, type: string, nullable: true}
+  - name: exchange_rate_lines
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, timestamps, remainder]
+    body:
+      encoding: json
+      template:
+        object: company-config/exchange-rate-line
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - effectiveStartDate
+          - rate
+          - reciprocalRate
+          - exchangeRate.key
+          - exchangeRate.id
+          - exchangeRate.href
+        orderBy: [{key: asc}]
+    fields:
+      effective_start_date: {path: effectiveStartDate, type: date, nullable: true}
+      rate: decimal?
+      reciprocal_rate: {path: reciprocalRate, type: decimal, nullable: true}
+      exchange_rate_key: {path: exchangeRate\.key, type: string, nullable: true}
+      exchange_rate_id: {path: exchangeRate\.id, type: string, nullable: true}
+      exchange_rate_href: {path: exchangeRate\.href, type: string, nullable: true}
+  - name: projects
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, timestamps, remainder]
+    body:
+      encoding: json
+      template:
+        object: projects/project
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - name
+          - status
+          - description
+          - startDate
+          - endDate
+          - projectCurrency
+          - category
+          - contractAmount
+          - actualAmount
+          - billingType
+          - documentNumber
+          - projectStatus.key
+          - glBudget.key
+          - parent.key
+          - rootProject.key
+          - wipScheduleProject.key
+          - customer.key
+          - salesContact.key
+          - projectType.key
+          - manager.key
+          - quantitySurveyor.key
+          - department.key
+          - location.key
+          - cipAsset.key
+          - paymentTerm.key
+          - customerUser.key
+          - class.key
+          - contract.key
+          - taxSchedule.key
+          - multiEntityLocation.key
+          - entity.key
+        orderBy: [{key: asc}]
+    fields:
+      name: string?
+      status: string?
+      description: string?
+      start_date: {path: startDate, type: date, nullable: true}
+      end_date: {path: endDate, type: date, nullable: true}
+      project_currency: {path: projectCurrency, type: string, nullable: true}
+      category: string?
+      contract_amount: {path: contractAmount, type: decimal, nullable: true}
+      actual_amount: {path: actualAmount, type: decimal, nullable: true}
+      billing_type: {path: billingType, type: string, nullable: true}
+      document_number: {path: documentNumber, type: string, nullable: true}
+      project_status_key: {path: projectStatus\.key, type: string, nullable: true}
+      gl_budget_key: {path: glBudget\.key, type: string, nullable: true}
+      parent_key: {path: parent\.key, type: string, nullable: true}
+      root_project_key: {path: rootProject\.key, type: string, nullable: true}
+      wip_schedule_project_key: {path: wipScheduleProject\.key, type: string, nullable: true}
+      customer_key: {path: customer\.key, type: string, nullable: true}
+      sales_contact_key: {path: salesContact\.key, type: string, nullable: true}
+      project_type_key: {path: projectType\.key, type: string, nullable: true}
+      manager_key: {path: manager\.key, type: string, nullable: true}
+      quantity_surveyor_key: {path: quantitySurveyor\.key, type: string, nullable: true}
+      department_key: {path: department\.key, type: string, nullable: true}
+      location_key: {path: location\.key, type: string, nullable: true}
+      cip_asset_key: {path: cipAsset\.key, type: string, nullable: true}
+      payment_term_key: {path: paymentTerm\.key, type: string, nullable: true}
+      customer_user_key: {path: customerUser\.key, type: string, nullable: true}
+      class_key: {path: class\.key, type: string, nullable: true}
+      contract_key: {path: contract\.key, type: string, nullable: true}
+      tax_schedule_key: {path: taxSchedule\.key, type: string, nullable: true}
+      multi_entity_location_key: {path: multiEntityLocation\.key, type: string, nullable: true}
+      entity_key: {path: entity\.key, type: string, nullable: true}
+  - name: items
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, timestamps, remainder]
+    body:
+      encoding: json
+      template:
+        object: inventory-control/item
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - name
+          - status
+          - itemType
+          - costMethod
+          - quantityOnHand
+          - quantityOnOrder
+          - notes
+          - productLine.key
+          - unitOfMeasureGroup.key
+          - entity.key
+        orderBy: [{key: asc}]
+    fields:
+      name: string?
+      status: string?
+      item_type: {path: itemType, type: string, nullable: true}
+      cost_method: {path: costMethod, type: string, nullable: true}
+      quantity_on_hand: {path: quantityOnHand, type: string, nullable: true}
+      quantity_on_order: {path: quantityOnOrder, type: string, nullable: true}
+      notes: string?
+      product_line_key: {path: productLine\.key, type: string, nullable: true}
+      unit_of_measure_group_key: {path: unitOfMeasureGroup\.key, type: string, nullable: true}
+      entity_key: {path: entity\.key, type: string, nullable: true}

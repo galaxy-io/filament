@@ -3,6 +3,7 @@ import { type FC, useState } from "react";
 import { match } from "ts-pattern";
 
 import Button, { ButtonSize } from "@galaxy-io/dls/buttons/Button";
+import { type UseConfirmCallbacks, useConfirm } from "@galaxy-io/dls/hooks/useConfirm";
 import Divider from "@galaxy-io/dls/layout/Divider";
 import Flex, { AlignItems, FlexDirection, JustifyContent } from "@galaxy-io/dls/layout/Flex";
 import ConfirmDialog from "@galaxy-io/dls/modal/ConfirmDialog";
@@ -25,9 +26,7 @@ import {
 } from "@/pages/connections/components/form/types";
 import { useConnectionWebhookKeyMint } from "@/pages/connections/hooks/useConnectionWebhookKeyMint";
 
-import { type UseConfirmCallbacks, useConfirm } from "@/hooks/useConfirm";
-
-import { getErrorMessage } from "@/utils/errors";
+import { getErrorMessage, mapAccessDeniedError } from "@/utils/errors";
 import { formatTimestamp } from "@/utils/format";
 
 interface ConnectionDrawerWebhookSigningKeyProps {
@@ -56,7 +55,7 @@ const ConnectionDrawerWebhookSigningKey: FC<ConnectionDrawerWebhookSigningKeyPro
         setWebhookSetup({ step: ConnectionFormWebhookStep.REVEAL, reveal });
         callbacks.onSuccess();
       },
-      onError: callbacks.onError,
+      onError: (error) => callbacks.onError(mapAccessDeniedError(error)),
     });
 
   const rotateConfirm = useConfirm<Connection>({

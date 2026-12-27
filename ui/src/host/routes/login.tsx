@@ -1,18 +1,10 @@
-import { createFileRoute, redirect } from "@tanstack/react-router";
-import { z } from "zod";
+import { createFileRoute } from "@tanstack/react-router";
 
-import LoginPage from "@/host/pages/auth/LoginPage";
+import LoginPage from "@galaxy-io/identity-ui/pages/LoginPage";
 
-const searchParams = z.object({
-  returnTo: z.string().optional().catch(undefined),
-});
+import { identity } from "@/host/identity/routes";
 
 export const Route = createFileRoute("/login")({
-  validateSearch: searchParams,
-  beforeLoad: ({ context }) => {
-    if (!context.authConfig.issuer) {
-      throw redirect({ to: "/" });
-    }
-  },
+  ...identity.loginRouteOptions,
   component: LoginPage,
 });

@@ -130,7 +130,7 @@ func (q *Queries) InsertRun(ctx context.Context, arg InsertRunParams) (int64, er
 }
 
 const loadRun = `-- name: LoadRun :one
-SELECT id, tenant_id, coalesce(schedule_id, '') AS schedule_id, status, request, records, bytes, created_at, scheduled_at, requested_at, started_at, ended_at, updated_at, coalesce(error, '') AS error, cpu_seconds, memory_peak_bytes
+SELECT id, tenant_id, coalesce(schedule_id, '') AS schedule_id, status, request, records, bytes, created_at, scheduled_at, requested_at, started_at, ended_at, updated_at, coalesce(error, '') AS error, cpu_seconds, memory_peak_bytes, resume_command_seq
 FROM runs WHERE tenant_id = ?1 AND id = ?2
 `
 
@@ -140,22 +140,23 @@ type LoadRunParams struct {
 }
 
 type LoadRunRow struct {
-	ID              string
-	TenantID        string
-	ScheduleID      string
-	Status          int64
-	Request         string
-	Records         int64
-	Bytes           int64
-	CreatedAt       int64
-	ScheduledAt     sql.NullInt64
-	RequestedAt     sql.NullInt64
-	StartedAt       sql.NullInt64
-	EndedAt         sql.NullInt64
-	UpdatedAt       int64
-	Error           string
-	CpuSeconds      float64
-	MemoryPeakBytes int64
+	ID               string
+	TenantID         string
+	ScheduleID       string
+	Status           int64
+	Request          string
+	Records          int64
+	Bytes            int64
+	CreatedAt        int64
+	ScheduledAt      sql.NullInt64
+	RequestedAt      sql.NullInt64
+	StartedAt        sql.NullInt64
+	EndedAt          sql.NullInt64
+	UpdatedAt        int64
+	Error            string
+	CpuSeconds       float64
+	MemoryPeakBytes  int64
+	ResumeCommandSeq int64
 }
 
 func (q *Queries) LoadRun(ctx context.Context, arg LoadRunParams) (*LoadRunRow, error) {
@@ -178,6 +179,7 @@ func (q *Queries) LoadRun(ctx context.Context, arg LoadRunParams) (*LoadRunRow, 
 		&i.Error,
 		&i.CpuSeconds,
 		&i.MemoryPeakBytes,
+		&i.ResumeCommandSeq,
 	)
 	return &i, err
 }
@@ -264,14 +266,16 @@ UPDATE runs SET
     started_at = NULL,
     ended_at = NULL,
     error = NULL,
-    updated_at = ?4
-WHERE tenant_id = ?5 AND id = ?6
+    resume_command_seq = ?4,
+    updated_at = ?5
+WHERE tenant_id = ?6 AND id = ?7
 `
 
 type ResetRunExecutionParams struct {
 	Status           int64
 	PreserveProgress bool
 	RequestedAt      sql.NullInt64
+	ResumeCommandSeq int64
 	UpdatedAt        int64
 	TenantID         string
 	RunID            string
@@ -282,6 +286,7 @@ func (q *Queries) ResetRunExecution(ctx context.Context, arg ResetRunExecutionPa
 		arg.Status,
 		arg.PreserveProgress,
 		arg.RequestedAt,
+		arg.ResumeCommandSeq,
 		arg.UpdatedAt,
 		arg.TenantID,
 		arg.RunID,
@@ -370,6 +375,7 @@ const transitionRun = `-- name: TransitionRun :exec
 UPDATE runs SET
     status = ?1,
     ended_at = CASE WHEN cast(?2 AS boolean) THEN coalesce(ended_at, ?3) ELSE ended_at END,
+    resume_command_seq = 0,
     updated_at = ?4
 WHERE tenant_id = ?5 AND id = ?6
 `

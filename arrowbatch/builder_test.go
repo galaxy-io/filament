@@ -2,6 +2,7 @@ package arrowbatch
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -38,6 +39,59 @@ func testSchema() rowmodel.Schema {
 		{Name: "amount", Logical: rowmodel.LogicalDecimal, Precision: 12, Scale: 2, Nullable: true},
 		{Name: "at", Logical: rowmodel.LogicalTimestampTZ, Nullable: true},
 	}}
+}
+
+func TestNullBecauseCountsByChunkColumnAndRule(t *testing.T) {
+	c := &collect{}
+	schema := rowmodel.Schema{Fields: []rowmodel.Field{
+		{Name: "amount", Logical: rowmodel.LogicalDecimal, Precision: 12, Scale: 2, Nullable: true},
+		{Name: "tax", Logical: rowmodel.LogicalDecimal, Precision: 12, Scale: 2, Nullable: true},
+	}}
+	b := NewBuilder(Schema(schema), nil, Options{MaxRows: 2}, c)
+	t.Cleanup(func() {
+		_ = b.Close()
+		for _, chunk := range c.chunks {
+			chunk.Release()
+		}
+	})
+	for _, rule := range []string{"decimal.nan", "decimal.infinity"} {
+		b.NullBecause("decimal.nan")
+		b.NullBecause(rule)
+		if err := b.EndRow(rowmodel.Meta{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.Null()
+	b.Null()
+	if err := b.EndRow(rowmodel.Meta{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.chunks) != 2 {
+		t.Fatalf("got %d chunks, want 2", len(c.chunks))
+	}
+	first, second := c.chunks[0], c.chunks[1]
+	want := []Flag{
+		{Column: "amount", Rule: "decimal.nan", Values: 2},
+		{Column: "tax", Rule: "decimal.nan", Values: 1},
+		{Column: "tax", Rule: "decimal.infinity", Values: 1},
+	}
+	if !slices.Equal(first.Flagged, want) || len(second.Flagged) != 0 {
+		t.Fatalf("flags = %+v then %+v", first.Flagged, second.Flagged)
+	}
+	for _, col := range first.Rows().Columns() {
+		if col.NullN() != 2 {
+			t.Fatalf("got %d nulls, want 2", col.NullN())
+		}
+	}
+	first.Rows().Retain()
+	replaced := first.WithRows(first.Rows())
+	defer replaced.Release()
+	if !slices.Equal(replaced.Flagged, want) {
+		t.Fatalf("WithRows lost flags: %+v", replaced.Flagged)
+	}
 }
 
 func TestBuilderFlushesOnMaxRows(t *testing.T) {
@@ -381,5 +435,67 @@ func TestFlushRequestDuringBackpressureDoesNotSplitNextBatch(t *testing.T) {
 	}
 	if len(receiver.chunks) != 3 || receiver.chunks[2].NumRows() != 1 {
 		t.Fatal("new flush request was lost")
+	}
+}
+
+func TestUpdateFieldMasks(t *testing.T) {
+	c := &collect{}
+	b := NewBuilder(Schema(testSchema()), nil, Options{MaxRows: 11}, c)
+	defer b.Close()
+	for i := range 22 {
+		b.Int64(int64(i))
+		b.Null()
+		b.Null()
+		b.Null()
+		var indexes []int
+		if i == 1 || i == 9 {
+			indexes = []int{1, 3}
+		}
+		if err := b.EndRow(rowmodel.Meta{Op: rowmodel.OpUpdate, Unchanged: indexes}); err != nil {
+			t.Fatal(err)
+		}
+		clear(indexes)
+	}
+	first, second := c.chunks[0], c.chunks[1]
+	defer first.Release()
+	defer second.Release()
+	if !first.HasPartialUpdates() || second.HasPartialUpdates() {
+		t.Fatal("masks leaked across chunks")
+	}
+	for i := range 11 {
+		for j := range 4 {
+			if first.IsUnchanged(i, j) != ((i == 1 || i == 9) && (j == 1 || j == 3)) {
+				t.Fatalf("unexpected mask at (%d,%d)", i, j)
+			}
+		}
+	}
+	if first.IntegrityCRC() == CRC(first.Rows(), first.Operations()) || second.IntegrityCRC() != CRC(second.Rows(), second.Operations()) {
+		t.Fatal("incorrect mask integrity")
+	}
+	first.Rows().Retain()
+	copy := first.WithRows(first.Rows())
+	defer copy.Release()
+	if !copy.IsUnchanged(9, 3) || copy.IntegrityCRC() != first.IntegrityCRC() {
+		t.Fatal("WithRows lost masks")
+	}
+}
+
+func TestRejectInvalidUnchanged(t *testing.T) {
+	for _, meta := range []rowmodel.Meta{
+		{Op: rowmodel.OpInsert, Unchanged: []int{1}},
+		{Op: rowmodel.OpDelete, Unchanged: []int{1}},
+		{Op: rowmodel.OpUpdate, Unchanged: []int{0}},
+		{Op: rowmodel.OpUpdate, Unchanged: []int{1, 1}},
+		{Op: rowmodel.OpUpdate, Unchanged: []int{4}},
+	} {
+		b := NewBuilder(Schema(testSchema()), nil, Options{MaxRows: 1}, &collect{})
+		b.Int64(1)
+		b.Null()
+		b.Null()
+		b.Null()
+		if err := b.EndRow(meta); err == nil {
+			t.Errorf("accepted %+v", meta)
+		}
+		b.Close()
 	}
 }

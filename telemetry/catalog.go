@@ -14,6 +14,8 @@ const (
 	attrResourceName   = "filament.resource.name"
 	attrWebhookOutcome = "filament.webhook.outcome"
 	attrErrorType      = "error.type"
+	attrConformRule    = "filament.conformance.rule"
+	attrConformAction  = "filament.conformance.action"
 )
 
 var (
@@ -55,8 +57,12 @@ var (
 	recordsRead           = counter("filament.source.records", "{record}", "Records read from sources.", attrPipelineID, attrResourceName)
 	recordsWritten        = counter("filament.sink.records", "{record}", "Records written to sinks.", attrPipelineID, attrResourceName)
 	recordsRejected       = counter("filament.records.rejected", "{record}", "Records read from sources but not written to sinks.", attrPipelineID, attrResourceName, attrErrorType)
+	valuesConformed       = counter("filament.conformance.values", "{value}", "Values altered to fit the sink's types.", attrPipelineID, attrResourceName, attrConformRule, attrConformAction)
 	bytesWritten          = counter("filament.sink.io", "By", "Bytes written to sinks.", attrPipelineID, attrResourceName)
 	checkpointFlushFailed = counter("filament.checkpoint.failures", "{failure}", "Cursor writes that failed and were only logged.")
+
+	baselineWindows    = counter("filament.stream.baseline.windows", "{window}", "Baseline windows a continuous stream certified, its anchor included.", attrPipelineID, attrResourceName)
+	baselineWindowTime = gauge("filament.stream.baseline.window.time", "s", "When a continuous stream last certified a baseline window of a resource, as a Unix timestamp, or zero once its baseline is done.", attrPipelineID, attrResourceName)
 
 	scheduleFires           = counter("filament.schedule.fires", "{run}", "Scheduled runs the scheduler requested.")
 	scheduleOverlapSkips    = counter("filament.schedule.skips", "{run}", "Scheduled runs skipped because the last one was still running.")
@@ -87,6 +93,10 @@ type Set struct {
 	lastSuccess, lastFailure Gauge
 
 	recordsRead, recordsWritten, recordsRejected, bytesWritten, checkpointFlushFailed Counter
+	valuesConformed                                                                   Counter
+
+	baselineWindows    Counter
+	baselineWindowTime Gauge
 
 	scheduleFires, scheduleOverlapSkips, scheduleTickFailures Counter
 	scheduleSubmitFailures, scheduleReconcileFailed           Counter
@@ -115,8 +125,12 @@ func New(b Backend) *Set {
 		recordsRead:           b.Counter(recordsRead),
 		recordsWritten:        b.Counter(recordsWritten),
 		recordsRejected:       b.Counter(recordsRejected),
+		valuesConformed:       b.Counter(valuesConformed),
 		bytesWritten:          b.Counter(bytesWritten),
 		checkpointFlushFailed: b.Counter(checkpointFlushFailed),
+
+		baselineWindows:    b.Counter(baselineWindows),
+		baselineWindowTime: b.Gauge(baselineWindowTime),
 
 		scheduleFires:           b.Counter(scheduleFires),
 		scheduleOverlapSkips:    b.Counter(scheduleOverlapSkips),
@@ -259,6 +273,21 @@ func (s *Set) BatchWritten(ctx context.Context, pipeline, resource string, recor
 	s.bytesWritten.Add(ctx, float64(bytes), pipeline, resource)
 }
 
+// BaselineWindow records a baseline window a continuous stream certified for
+// one resource at at. A baseline that is done sets the time to zero, so a
+// stalled baseline is one whose time is set and old.
+func (s *Set) BaselineWindow(ctx context.Context, pipeline, resource string, at time.Time, done bool) {
+	if s == nil {
+		return
+	}
+	s.baselineWindows.Add(ctx, 1, pipeline, resource)
+	if done {
+		s.baselineWindowTime.Set(ctx, 0, pipeline, resource)
+		return
+	}
+	s.baselineWindowTime.Set(ctx, float64(at.Unix()), pipeline, resource)
+}
+
 // RecordsRead adds the records sources handed to a run for one resource.
 func (s *Set) RecordsRead(ctx context.Context, pipeline, resource string, records int64) {
 	if s != nil && records > 0 {
@@ -271,6 +300,15 @@ func (s *Set) RecordsRead(ctx context.Context, pipeline, resource string, record
 func (s *Set) RecordsRejected(ctx context.Context, pipeline, resource, errorType string, records int64) {
 	if s != nil && records > 0 {
 		s.recordsRejected.Add(ctx, float64(records), pipeline, resource, errorType)
+	}
+}
+
+// ValuesConformed adds the values of one resource that a conformance rule
+// altered to fit the sink's types. The column stays off the metric, where it
+// would be unbounded.
+func (s *Set) ValuesConformed(ctx context.Context, pipeline, resource, rule, action string, values int64) {
+	if s != nil && values > 0 {
+		s.valuesConformed.Add(ctx, float64(values), pipeline, resource, rule, action)
 	}
 }
 

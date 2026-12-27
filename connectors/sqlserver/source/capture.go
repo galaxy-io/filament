@@ -70,7 +70,11 @@ func (s *Source) captureInstances(ctx context.Context, t *table) ([]captureInsta
 	if s.captureRole != "" {
 		role = s.captureRole
 	}
-	const enable = `EXEC sys.sp_cdc_enable_table @source_schema = @p1, @source_name = @p2, @role_name = @p3, @supports_net_changes = 0`
+	// Change tables do not record the rows a partition switch moves, so a
+	// partitioned table the source enables capture on refuses one. SQL Server
+	// ignores the setting on a table that is not partitioned, and capture
+	// enabled by others keeps its own.
+	const enable = `EXEC sys.sp_cdc_enable_table @source_schema = @p1, @source_name = @p2, @role_name = @p3, @supports_net_changes = 0, @allow_partition_switch = 0`
 	if _, err := s.db.ExecContext(ctx, enable, s.schema, t.name, role); err != nil {
 		return nil, fmt.Errorf("sqlserver cdc: enable capture on %s: %w", t.qualified, err)
 	}

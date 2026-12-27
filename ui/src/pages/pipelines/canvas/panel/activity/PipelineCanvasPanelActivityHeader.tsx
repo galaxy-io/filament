@@ -3,15 +3,15 @@ import type { FC } from "react";
 import { styled } from "@linaria/react";
 import { CaretDownIcon, CaretUpIcon, PulseIcon } from "@phosphor-icons/react";
 
+import { BeaconSize } from "@galaxy-io/dls/beacons/Beacon";
 import Icon, { IconVariant } from "@galaxy-io/dls/icons/Icon";
 import Box from "@galaxy-io/dls/layout/Box";
 import Flex, { AlignItems, JustifyContent } from "@galaxy-io/dls/layout/Flex";
-import { SquareSize } from "@galaxy-io/dls/shapes/Square";
 import { FOCUS_RING, INTERACTIVE_RESET } from "@galaxy-io/dls/styles/mixins";
 import Text, { TextSize, TextVariant } from "@galaxy-io/dls/text/Text";
 import { t } from "@galaxy-io/dls/theme/tokens/t";
 
-import PipelineRunStatusSwatch from "@/components/runs/PipelineRunStatusSwatch";
+import PipelineRunStatusBeacon from "@/components/runs/PipelineRunStatusBeacon";
 import { getPipelineRunStatusLabel } from "@/components/runs/utils";
 
 import { usePipelineCanvasActiveRuns } from "@/pages/pipelines/canvas/hooks/usePipelineCanvasActiveRuns";
@@ -64,11 +64,11 @@ const PipelineCanvasPanelActivityHeader: FC<PipelineCanvasPanelActivityHeaderPro
           actions={[
             activeRun && (
               <Flex key="running" alignItems={AlignItems.CENTER} gap={8} shrink={0}>
-                <PipelineRunStatusSwatch
+                <PipelineRunStatusBeacon
                   status={activeRun.status}
                   failedResources={activeRun.failedResources}
                   executionStatus={activeRun.executionStatus}
-                  size={SquareSize.SMALL}
+                  size={BeaconSize.SMALL}
                 />
                 <Text as="span" size={TextSize.BODY_SM} variant={TextVariant.SECONDARY}>
                   {getPipelineRunStatusLabel(

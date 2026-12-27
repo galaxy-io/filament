@@ -14,7 +14,25 @@ change history, and daily performance insights. It uses an
 targets Marketing API version `v27.0`. The connector is in preview. It follows
 Meta's API docs but has not been tested against a live ad account.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Meta Ads** and select **Connect**. Fill in the settings below and create the connection.
+
+    <img className="shot" src="/images/screenshots/form-source-meta_ads.png" alt="The Meta Ads source connection form" />
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-meta-ads --source-connector meta_ads
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -61,6 +79,11 @@ to return to the relative preset. The hourly resource still uses its own preset.
 
 ## Resources
 
+<AccordionGroup>
+<Accordion title="Show all resources">
+
+<div className="gx-table-fit">
+
 | Resource | Endpoint | Parent |
 |---|---|---|
 | `ad_accounts` | `GET /v27.0/me/adaccounts` | |
@@ -101,6 +124,8 @@ to return to the relative preset. The hourly resource still uses its own preset.
 | `ad_insights_action_video_type` | `GET /v27.0/{ad_account}/insights` | Ad accounts |
 | `campaign_insights_hourly` | `GET /v27.0/{ad_account}/insights` | Ad accounts |
 
+</div>
+
 `{ad_account}` is the `act_` ID that `GET /v27.0/me/adaccounts` returns. That
 list is read on every run and never written. Every other resource except
 `ad_accounts` makes its requests once per ad account.
@@ -109,7 +134,7 @@ list is read on every run and never written. Every other resource except
 campaign, ad set, and ad insights are selected by default. The other resources
 are optional.
 
-### Objects and assets
+**Objects and assets**
 
 Each request names the fields it reads with the `fields` parameter. Nested
 objects such as targeting, bid settings, promoted objects, story specs, and
@@ -150,7 +175,7 @@ reduce the amount of data you're asking for".
 `ad_videos` can fail with error `283` when Meta wants a Page permission such as
 `pages_read_engagement` for videos that belong to a Page.
 
-### Insights
+**Insights**
 
 Each insights row covers one day, through `time_increment=1`. `date_start` and
 `date_stop` are calendar dates in the ad account's time zone, which
@@ -236,7 +261,11 @@ and inline link clicks.
 
 Asset breakdowns can return zero rows even when ad-level Insights has delivery.
 
+</Accordion>
+</AccordionGroup>
+
 ## Modes
+
 
 All resources support full reads. Use **full upsert** for insights. Each run
 rereads the days in its selected range and updates those rows by key.
@@ -272,55 +301,25 @@ starts at the shared watermark. Run a full read to recover either case.
 Insights use full reads. Explicit date ranges let callers choose the dates to
 refresh and replay.
 
-## Behavior
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Behavior">
 
 The `ad_accounts` resource keeps the nullable `business` column for schema
 compatibility. It leaves that column null so account discovery works with
 `ads_read` alone. Meta requires `business_management` to fetch that field.
 
-- **Auth** sends the token as a bearer token in the `Authorization` header
-  rather than the `access_token` query parameter, which keeps it out of the
-  URLs the connector builds. Meta does not document whether its `paging.next`
-  links carry the token.
-- **Pagination** follows the `paging.next` URL Meta returns with each page until
-  a page has none. A page can be empty and still link to the next one. Lists use
-  100 rows per page. Creatives and custom audiences use 25, since their
-  responses carry large specs.
-- **Rate limiting** sends at most two requests per second across the connection,
-  which suits apps with Full access to the Marketing API. Meta's throttling
-  errors back off from 30 seconds and retry. These are codes `4`, `17`, `341`,
-  `613`, `80000`, `80003`, `80004`, and `80014`, and insights subcode `1504043`,
-  when Meta returns them with HTTP 400 or 403. An app with Limited access gets a
-  score of 60 per ad account that decays over 300 seconds, about one read every
-  five seconds, and is blocked for five minutes when it runs out. Such apps
-  spend much of a run waiting on retries. See
-  [rate limiting](https://developers.facebook.com/documentation/ads-commerce/marketing-api/overview/rate-limiting).
-  Filament does not read Meta's usage headers or track quotas shared with other
-  apps.
-- **Errors** other than throttling fail the read with Meta's message, including
-  expired tokens, missing permissions, and invalid parameters. Server errors are
-  retried up to three times.
-- **Insights timeouts** happen when a synchronous request asks for too much
-  data. Meta returns code `100` subcode `1504018` or code `2` subcode `1504038`
-  and the read fails. Ad-level and breakdown insights over a long preset on a
-  large account are the likeliest to time out. Meta's remedy is an asynchronous
-  report or a request split into shorter date ranges. Use a shorter explicit range
-  or preset for synchronous requests. Meta gives no guaranteed maximum request
-  size. A backfill with `maximum` is likelier to finish for account and campaign
-  insights than for ad-level and breakdown insights on large accounts.
-- **Insights history** follows Meta's retention. `maximum` returns at most 37
-  months. Breakdown queries that start more than 13 months ago leave out reach,
-  frequency, and `cpp`. Hourly queries that start more than 13 months ago return
-  no data, so the hourly preset offers no range that reaches that far.
-- **Attribution** follows each ad set's attribution setting, which Meta reports
-  in `attribution_setting`. Meta has ignored `use_unified_attribution_setting`
-  and `action_report_time` since June 2025. The connector sends neither and
-  leaves `action_attribution_windows` at Meta's default.
-- **Off-Meta actions** are not returned with the `region` breakdown or hourly
-  insights. With the `product_id` breakdown and the carousel card action
-  breakdowns Meta returns off-Meta web actions without the breakdown value and
-  drops mobile app actions. On-Meta metrics such as impressions and link clicks
-  are unaffected.
+| | |
+| --- | --- |
+| **Auth** | Sends the token as a bearer token in the `Authorization` header rather than the `access_token` query parameter, which keeps it out of the URLs the connector builds. Meta does not document whether its `paging.next` links carry the token. |
+| **Pagination** | Follows the `paging.next` URL Meta returns with each page until a page has none. A page can be empty and still link to the next one. Lists use 100 rows per page. Creatives and custom audiences use 25, since their responses carry large specs. |
+| **Rate limiting** | Sends at most two requests per second across the connection, which suits apps with Full access to the Marketing API. Meta's throttling errors back off from 30 seconds and retry. These are codes `4`, `17`, `341`, `613`, `80000`, `80003`, `80004`, and `80014`, and insights subcode `1504043`, when Meta returns them with HTTP 400 or 403. An app with Limited access gets a score of 60 per ad account that decays over 300 seconds, about one read every five seconds, and is blocked for five minutes when it runs out. Such apps spend much of a run waiting on retries. See [rate limiting](https://developers.facebook.com/documentation/ads-commerce/marketing-api/overview/rate-limiting). Filament does not read Meta's usage headers or track quotas shared with other apps. |
+| **Errors** | Other than throttling fail the read with Meta's message, including expired tokens, missing permissions, and invalid parameters. Server errors are retried up to three times. |
+| **Insights timeouts** | Happen when a synchronous request asks for too much data. Meta returns code `100` subcode `1504018` or code `2` subcode `1504038` and the read fails. Ad-level and breakdown insights over a long preset on a large account are the likeliest to time out. Meta's remedy is an asynchronous report or a request split into shorter date ranges. Use a shorter explicit range or preset for synchronous requests. Meta gives no guaranteed maximum request size. A backfill with `maximum` is likelier to finish for account and campaign insights than for ad-level and breakdown insights on large accounts. |
+| **Insights history** | Follows Meta's retention. `maximum` returns at most 37 months. Breakdown queries that start more than 13 months ago leave out reach, frequency, and `cpp`. Hourly queries that start more than 13 months ago return no data, so the hourly preset offers no range that reaches that far. |
+| **Attribution** | Follows each ad set's attribution setting, which Meta reports in `attribution_setting`. Meta has ignored `use_unified_attribution_setting` and `action_report_time` since June 2025. The connector sends neither and leaves `action_attribution_windows` at Meta's default. |
+| **Off-Meta actions** | Are not returned with the `region` breakdown or hourly insights. With the `product_id` breakdown and the carousel card action breakdowns Meta returns off-Meta web actions without the breakdown value and drops mobile app actions. On-Meta metrics such as impressions and link clicks are unaffected. |
 
 This version covers ad accounts, campaign structure, creative assets,
 audiences, conversions, pixels, labels, rules, change history, and synchronous
@@ -330,3 +329,6 @@ one response. Custom insights reports with user-chosen fields, breakdowns, and
 levels are not supported, because the manifest declares each resource ahead of
 time. Lead ads data, business-level assets, product catalogs, lift studies, ad
 previews, and ad account users are outside its scope.
+
+</Accordion>
+</AccordionGroup>

@@ -1,40 +1,77 @@
 import type { FC } from "react";
 
-import { PlusIcon } from "@phosphor-icons/react";
+import { MagnifyingGlassIcon, PlusIcon } from "@phosphor-icons/react";
 
-import Button from "@galaxy-io/dls/buttons/Button";
+import Button, { ButtonVariant } from "@galaxy-io/dls/buttons/Button";
 import EmptyLayout, { EmptyLayoutSize } from "@galaxy-io/dls/layout/EmptyLayout";
 import ErrorLayout, { ErrorLayoutSize } from "@galaxy-io/dls/layout/ErrorLayout";
 import Flex, { AlignItems, JustifyContent } from "@galaxy-io/dls/layout/Flex";
 
 import type { ConnectorKind } from "@/gen/ingestion/v1/common_pb";
 
-import { CONNECTOR_KIND_TO_NOUN_MAP } from "@/components/connections/constants";
+import {
+  CONNECTOR_KIND_TO_CREATE_TITLE_MAP,
+  CONNECTOR_KIND_TO_PLURAL_NOUN_MAP,
+} from "@/components/connections/constants";
 
+import { CREATE_PIPELINE_MODAL_CONNECTOR_KIND_TO_EMPTY_DESCRIPTION_MAP } from "@/pages/pipelines/components/create/constants";
 import { useCreatePipelineModalCreateConnection } from "@/pages/pipelines/components/create/hooks/useCreatePipelineModalCreateConnection";
 
 import { IS_DEBUG } from "@/constants";
 
 interface CreatePipelineModalConnectionsStateProps {
-  message: string;
-  error?: Error | null;
   connectorKind: ConnectorKind;
+  isFiltered: boolean;
+  error?: Error | null;
 }
 
 const CreatePipelineModalConnectionsState: FC<CreatePipelineModalConnectionsStateProps> = ({
-  message,
-  error,
   connectorKind,
+  isFiltered,
+  error,
 }) => {
   const handleCreateConnection = useCreatePipelineModalCreateConnection(connectorKind);
 
-  const actions = (
-    <Button
-      label={`Create ${CONNECTOR_KIND_TO_NOUN_MAP[connectorKind]}`}
-      icon={PlusIcon}
-      onClick={handleCreateConnection}
-    />
-  );
+  const pluralNoun = CONNECTOR_KIND_TO_PLURAL_NOUN_MAP[connectorKind];
+
+  const renderState = () => {
+    if (error) {
+      return (
+        <ErrorLayout
+          size={ErrorLayoutSize.SMALL}
+          header={`Failed to load ${pluralNoun}`}
+          detail={IS_DEBUG ? error.message : undefined}
+        />
+      );
+    }
+
+    if (isFiltered) {
+      return (
+        <EmptyLayout
+          size={EmptyLayoutSize.SMALL}
+          icon={MagnifyingGlassIcon}
+          header={`No ${pluralNoun} match your search`}
+          role="status"
+        />
+      );
+    }
+
+    return (
+      <EmptyLayout
+        size={EmptyLayoutSize.SMALL}
+        header={`No ${pluralNoun} yet`}
+        description={CREATE_PIPELINE_MODAL_CONNECTOR_KIND_TO_EMPTY_DESCRIPTION_MAP[connectorKind]}
+        actions={
+          <Button
+            label={CONNECTOR_KIND_TO_CREATE_TITLE_MAP[connectorKind]}
+            icon={PlusIcon}
+            variant={ButtonVariant.SECONDARY}
+            onClick={handleCreateConnection}
+          />
+        }
+      />
+    );
+  };
 
   return (
     <Flex
@@ -45,16 +82,7 @@ const CreatePipelineModalConnectionsState: FC<CreatePipelineModalConnectionsStat
       justifyContent={JustifyContent.CENTER}
       padding={24}
     >
-      {error ? (
-        <ErrorLayout
-          size={ErrorLayoutSize.SMALL}
-          header={message}
-          detail={IS_DEBUG ? error.message : undefined}
-          actions={actions}
-        />
-      ) : (
-        <EmptyLayout size={EmptyLayoutSize.SMALL} header={message} actions={actions} />
-      )}
+      {renderState()}
     </Flex>
   );
 };

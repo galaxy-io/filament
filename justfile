@@ -108,6 +108,7 @@ gen: proto sqlc
 [group('code')]
 proto:
     buf generate
+    buf generate --template buf.gen.auth.yaml
 
 # Generate sqlc queries
 [group('code')]
@@ -191,6 +192,7 @@ proto-check:
     #!/usr/bin/env bash
     set -euo pipefail
     buf generate
+    buf generate --template buf.gen.auth.yaml
     git diff --exit-code -- api
     untracked="$(git ls-files --others --exclude-standard -- api)"
     if [ -n "$untracked" ]; then echo "untracked generated files:"; echo "$untracked"; exit 1; fi
@@ -212,7 +214,7 @@ test:
 # Run integration tests
 [group('test')]
 test-integration:
-    {{ container }} exec env GOWORK=off go -C tests test -count=1 -tags integration ./integration/...
+    {{ container }} exec env GOWORK=off go -C tests test -count=1 -timeout 20m -tags integration ./integration/...
 
 # Run e2e tests
 [group('test')]

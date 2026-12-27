@@ -12,7 +12,25 @@ thread replies, files, bookmarks, and pins visible to its token. It is built
 with an [HTTP manifest](/pages/connectors/building-a-connector/http-manifests).
 Its resources and columns may change between releases.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Slack** and select **Connect**. Fill in the settings below and create the connection.
+
+    <img className="shot" src="/images/screenshots/form-source-slack.png" alt="The Slack source connection form" />
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-slack --source-connector slack
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -20,6 +38,7 @@ Its resources and columns may change between releases.
 | `conversation_types` | Connection | `[public_channel]` | Conversation types to include. Any of `public_channel`, `private_channel`, `mpim`, `im`. |
 
 ## Resources
+
 
 `team` is a cardinality-one snapshot of the workspace. `users` and
 `user_groups` are top-level lists. `conversations` uses `users.conversations`
@@ -39,6 +58,7 @@ with no new activity cost no request. `files` is an independent top-level
 list.
 
 ## Modes
+
 
 All resources support full reads. If interrupted, a top-level resource resumes
 after its last completed page. Children
@@ -71,22 +91,19 @@ about one request per thousand messages at fifty or more requests a minute.
 Edits and deletions of messages and replies are never observed, because Slack
 keeps the original `ts` and history exposes no change filter.
 
-## Behavior
+## Go deeper
 
-- **Auth**: bearer token from `token` on every request.
-- **Errors**: Slack returns HTTP 200 with `{"ok": false, "error": …}` on
-  failure, so the manifest declares an error envelope. Any response carrying
-  an `error` field fails the run with that value as the message.
-- **Pagination**: cursor paging via `response_metadata.next_cursor` for
-  users, conversations, messages, and thread replies. `files.list` is the
-  exception. It uses page-number pagination (`page`/`count`, 100 per page,
-  bounded by `paging.pages`).
-- **Rate limiting**: no client-side limiter is configured. The engine backs
-  off on 429 responses using `Retry-After`. Use a token from an app you
-  created in your own workspace. Since May 2025 Slack limits apps distributed
-  commercially outside the Slack Marketplace to one `conversations.history` or
-  `conversations.replies` request per minute with fifteen messages per page,
-  which makes every message resource unusable at scale. Internal apps and
-  Marketplace apps keep the standard Tier 3 limits.
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | Bearer token from `token` on every request. |
+| **Errors** | Slack returns HTTP 200 with `{"ok": false, "error": …}` on failure, so the manifest declares an error envelope. Any response carrying an `error` field fails the run with that value as the message. |
+| **Pagination** | Cursor paging via `response_metadata.next_cursor` for users, conversations, messages, and thread replies. `files.list` is the exception. It uses page-number pagination (`page`/`count`, 100 per page, bounded by `paging.pages`). |
+| **Rate limiting** | No client-side limiter is configured. The engine backs off on 429 responses using `Retry-After`. Use a token from an app you created in your own workspace. Since May 2025 Slack limits apps distributed commercially outside the Slack Marketplace to one `conversations.history` or `conversations.replies` request per minute with fifteen messages per page, which makes every message resource unusable at scale. Internal apps and Marketplace apps keep the standard Tier 3 limits. |
 - Every resource carries a `raw` remainder column preserving fields the
   manifest does not project.
+
+</Accordion>
+</AccordionGroup>

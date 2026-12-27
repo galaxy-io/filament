@@ -48,7 +48,7 @@ func TestCheckedPhysicalSchema(t *testing.T) {
 		model := driftModel()
 		model.Engine = engine
 		model.Fields[1] = f
-		if _, err := physicalSchema("items", model); !errors.Is(err, schema.ErrBlocked) {
+		if _, err := physicalSchema("items", model, rowLayout{}.columnTypes(model, false)); !errors.Is(err, schema.ErrBlocked) {
 			t.Fatalf("unsupported field admitted: %+v %v", f, err)
 		}
 	}

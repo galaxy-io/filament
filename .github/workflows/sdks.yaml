@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "api/openapi.json"
+      - "api/auth.openapi.json"
       - "fern/**"
   workflow_dispatch:
 
@@ -56,6 +57,6 @@ jobs:
           commit-message: "feat(sdks): sync with the API"
           title: "feat(sdks): sync with the API"
           body: |
-            Python and TypeScript SDKs generated from `api/openapi.json` at ${{ github.sha }}.
+            Python and TypeScript SDKs generated from `api/openapi.json` and `api/auth.openapi.json` at ${{ github.sha }}.
 
             Merging this releases both SDKs.

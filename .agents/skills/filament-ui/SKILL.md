@@ -23,7 +23,7 @@ This skill lets an engineer who does not usually write frontend ship a Filament 
 | Writing the URL | `navigate({ to: "." })` | `useFilamentSearchUpdate`, `useFilamentNavigate`, `FilamentPath`, `createFilamentHref`. Never an absolute path or a route id |
 | int64 in the URL | a serialization patch in `main.tsx` | no patch. `z.coerce.bigint()` and the router writes primitives with `String` |
 | One record | `DescriptionList` | `KeyValueList` + `KeyValueListRow` |
-| Status marks | `Beacon` for the live state of a row | run status is always a square `PipelineRunStatusSwatch`. `Beacon` only for non-run live state |
+| Status marks | a round `Beacon` for the live state of a row | every status mark is a square `Beacon` (`shape={BeaconShape.SQUARE}`), never a round one. Run status goes through `PipelineRunStatusBeacon`. It pulses only while the thing is happening now |
 | Components | arrow functions, named exports allowed | `const X: FC<XProps>`, one default export per file |
 | Comments | none that restate the code | zero comments. Only `biome-ignore` |
 | `styled` | two or three per file at most | no hard cap, but as few as possible. Props first, always |
@@ -135,7 +135,7 @@ These are Filament's choices. galaxy-ui's component tables cover the rest.
 | Detail of an entity | it has parts: a page with `tabs` · one record beside its list: a `Drawer` opened by a search param through `FilamentLayout` |
 | Blocking task | `Modal` opened by a `Flow` param · multi-step: a provider folder + `Stepper` sidebar |
 | Yes/no before an action | `useConfirm` + DLS `ConfirmDialog` (`confirmValue` + `isMatch` for a danger zone, an `Alert` as `children` for a caveat) |
-| Lasting problem on screen | `Alert` (`variant` for status, `color` for a category such as the schedule banner) · result of an action: `useToast()` · status value: `Chip` · run status: `PipelineRunStatusSwatch` |
+| Lasting problem on screen | `Alert` (`variant` for status, `color` for a category such as the schedule banner) · result of an action: `useToast()` · status value: `Chip` · run status: `PipelineRunStatusBeacon` |
 | Loading | whole view `PendingLayout` · known shape `Skeleton` in a sized `Box` · chart/table `isLoading` |
 | Nothing to show | DLS `EmptyLayout` (`graphic` for a feature first-run graphic) · filtered: `EmptyLayout icon={MagnifyingGlassIcon}` · went wrong: DLS `ErrorLayout` |
 | One record | `KeyValueList` + `KeyValueListRow` · JSON payload: `CodeBlock` · nested table: `InfiniteTable hasHeader={false}` |

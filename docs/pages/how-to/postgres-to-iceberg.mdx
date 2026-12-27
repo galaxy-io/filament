@@ -1,0 +1,259 @@
+---
+title: "Replicate PostgreSQL to Apache Iceberg with CDC"
+sidebarTitle: "PostgreSQL to Iceberg"
+description: "Copy your tables into Apache Iceberg once, then merge every insert, update and delete with change data capture."
+---
+
+Filament writes Parquet files to your object storage and commits them through your Iceberg catalog. Any engine that reads Iceberg can then query the tables.
+
+<Visibility for="humans">
+<div className="gx-flow" role="img" aria-label="Filament copies every table from PostgreSQL on the first run, then merges the changes into Iceberg tables on every run after">
+  <div className="gx-flow-group">
+    <div className="gx-flow-label">Your database</div>
+    <div className="gx-flow-row">
+      <div className="gx-node"><div className="gx-node-title">PostgreSQL</div><div className="gx-node-sub">logical replication</div></div>
+    </div>
+  </div>
+  <div className="gx-flow-arrow" />
+  <div className="gx-flow-group gx-flow-2">
+    <div className="gx-flow-label">Filament</div>
+    <div className="gx-flow-row">
+      <div className="gx-node"><div className="gx-node-title">First run</div><div className="gx-node-sub">copies every table</div></div>
+      <div className="gx-flow-arrow" />
+      <div className="gx-node gx-node-accent"><div className="gx-node-title">Every run after</div><div className="gx-node-sub">merges changes</div></div>
+    </div>
+  </div>
+  <div className="gx-flow-arrow" />
+  <div className="gx-flow-group">
+    <div className="gx-flow-label">Your lake</div>
+    <div className="gx-flow-row">
+      <div className="gx-node"><div className="gx-node-title">Iceberg</div><div className="gx-node-sub">in your catalog</div></div>
+    </div>
+  </div>
+</div>
+</Visibility>
+
+<Visibility for="agents">
+  Filament copies every table from PostgreSQL on the first run, then merges the changes into Iceberg tables on every run after.
+
+  1. Your database: PostgreSQL (logical replication)
+  2. Filament: First run (copies every table), Every run after (merges changes)
+  3. Your lake: Iceberg (in your catalog)
+</Visibility>
+
+<Info>
+  **Before you start**
+
+  - A [deployed Filament](/pages/guides/deployment/overview) backed by the PostgreSQL datastore, with the CLI pointed at it. CDC doesn't run on the local CLI.
+  - PostgreSQL where you can set `wal_level`, and a primary key on every table you replicate.
+  - An Iceberg REST catalog, such as Apache Polaris or Lakekeeper, with storage on S3, Google Cloud Storage or Azure.
+</Info>
+
+<Steps titleSize="h3">
+  <Step title="Prepare PostgreSQL">
+    Turn on logical replication and restart PostgreSQL. On RDS, Cloud SQL or Azure, set the equivalent parameter on the instance instead.
+
+    ```sql PostgreSQL
+    ALTER SYSTEM SET wal_level = logical;
+    ```
+
+    Create a user for Filament and a publication for the tables. Create the publication as a table owner or superuser.
+
+    ```sql PostgreSQL
+    CREATE ROLE filament WITH LOGIN REPLICATION PASSWORD 'change-me';
+    GRANT USAGE ON SCHEMA public TO filament;
+    GRANT SELECT ON ALL TABLES IN SCHEMA public TO filament;
+
+    CREATE PUBLICATION filament FOR TABLE public.customers, public.orders;
+    ```
+  </Step>
+
+  <Step title="Connect PostgreSQL">
+    <Tabs>
+      <Tab title="Web app">
+        Choose **New source**, find **PostgreSQL** and select **Connect**. Enter its connection details and set **Replication** to **Change Data Capture**. Turn off **Manage Publication** and set **Publication** to `filament`, the one you created.
+
+        <img className="shot" src="/images/screenshots/postgres-form-publication.png" alt="The PostgreSQL connection form with Change Data Capture, Manage Publication off and the publication named filament" />
+      </Tab>
+      <Tab title="CLI">
+        ```sh Terminal
+        filament source create app-db \
+          --source-connector postgres \
+          --source-connection-method url \
+          --source-dsn "postgres://filament:change-me@db.internal:5432/shop?sslmode=require" \
+          --source-replication cdc \
+          --source-manage-publication=false \
+          --source-publication filament
+        ```
+      </Tab>
+    </Tabs>
+  </Step>
+
+  <Step title="Connect your catalog">
+    The catalog is one JSON value. Pick the tab for your catalog.
+
+    <Tabs>
+      <Tab title="Polaris">
+        ```sh Terminal
+        filament sink create lake \
+          --sink-connector iceberg \
+          --sink-catalog '{
+            "provider": "polaris",
+            "uri": "https://polaris.example.com/api/catalog",
+            "warehouse": "analytics",
+            "auth": {
+              "type": "client_credentials",
+              "client_id": "<client-id>",
+              "client_secret": "<client-secret>",
+              "scope": "PRINCIPAL_ROLE:ALL"
+            }
+          }'
+        ```
+
+        `warehouse` is the catalog's name in Polaris.
+      </Tab>
+      <Tab title="Lakekeeper">
+        ```sh Terminal
+        filament sink create lake \
+          --sink-connector iceberg \
+          --sink-catalog '{
+            "provider": "lakekeeper",
+            "uri": "https://lakekeeper.example.com/catalog",
+            "warehouse": "analytics",
+            "auth": {
+              "type": "client_credentials",
+              "client_id": "<client-id>",
+              "client_secret": "<client-secret>"
+            }
+          }'
+        ```
+      </Tab>
+      <Tab title="Other REST catalog">
+        ```sh Terminal
+        filament sink create lake \
+          --sink-connector iceberg \
+          --sink-catalog '{
+            "provider": "rest",
+            "uri": "https://catalog.example.com",
+            "warehouse": "analytics",
+            "auth": {"type": "bearer", "token": "<token>"}
+          }'
+        ```
+      </Tab>
+    </Tabs>
+
+    Replace the values in angle brackets with your own. Filament checks the connection by loading the catalog and listing its namespaces.
+  </Step>
+
+  <Step title="Run the first load">
+    <Tabs>
+      <Tab title="Web app">
+        Choose **New pipeline** and pick both connections. On **Select resources**, tick `customers` and `orders`. Open a table to choose its columns.
+
+        <img className="shot" src="/images/screenshots/postgres-to-iceberg-resources.png" alt="The Select resources step with customers and orders ticked and the columns of orders open" />
+
+        On **Configure delivery**, set the sink's **Write mode** to **Merge** and its **Namespace** to `shop`.
+
+        <img className="shot" src="/images/screenshots/postgres-to-iceberg-delivery.png" alt="The Configure delivery step with the Iceberg sink set to Merge" />
+
+        Name the pipeline and choose **Create pipeline**. Then choose **Run** and **Run now**.
+
+        <img className="shot" src="/images/screenshots/postgres-to-iceberg-canvas.png" alt="The new pipeline on its canvas, with PostgreSQL tables connected to the Iceberg sink" />
+      </Tab>
+      <Tab title="CLI">
+        ```sh Terminal
+        filament pipeline create app-db-to-lake \
+          --source app-db \
+          --sink lake \
+          --resources customers,orders \
+          --sync-mode cdc \
+          --write-mode merge \
+          --sink-namespace shop
+
+        filament run app-db-to-lake
+        ```
+      </Tab>
+    </Tabs>
+
+    The first run creates the `shop` namespace and one table for each resource, then copies every row.
+  </Step>
+
+  <Step title="Replicate changes">
+    Change some rows in PostgreSQL.
+
+    ```sql PostgreSQL
+    UPDATE orders SET status = 'shipped', updated_at = now() WHERE id BETWEEN 2001 AND 3000;
+    DELETE FROM orders WHERE id BETWEEN 5001 AND 5200;
+    ```
+
+    Run the pipeline again. It reads only the changes.
+
+    ```sh Terminal
+    filament run app-db-to-lake
+    ```
+
+    Check the result from any engine that reads your catalog. This example uses Trino.
+
+    ```sql Trino
+    SELECT count(*) FROM lake.shop.orders WHERE id BETWEEN 5001 AND 5200;  -- 0
+    ```
+  </Step>
+
+  <Step title="Schedule it">
+    Add a cron schedule to the pipeline in the [web app](/pages/guides/usage/web) or with the [Pipelines API](/pages/api-reference/service/pipelines).
+
+    To keep the tables within about a minute of PostgreSQL, choose **Continuous** execution on the pipeline instead of a schedule. See [Streaming](/pages/guides/concepts/streaming).
+  </Step>
+</Steps>
+
+## Good to know
+
+<Visibility for="humans">
+<div className="gx-points">
+  <div>
+    <div className="gx-point-label">One table at a time</div>
+    <p>Each table commits on its own. If a run moves several tables, one can commit before a later one fails.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">How updates are written</div>
+    <p>New tables rewrite the data files a change touches. For large tables that change often, set <code>update_mode</code> to <code>merge-on-read</code>. See the <a href="/pages/connectors/sinks/iceberg">Iceberg sink</a>.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Schema changes</div>
+    <p>New columns are added to the table. Type changes, nullability changes and dropped columns are never applied.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Partitioning</div>
+    <p>Set <code>partition_by</code> on a table before its first run, such as <code>day(created_at)</code>. An existing table keeps its partitioning.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Maintenance</div>
+    <p>Filament doesn't compact files or expire snapshots. Your catalog or a query engine does that. See <a href="/pages/connectors/sinks/iceberg#table-maintenance">Table maintenance</a>.</p>
+  </div>
+</div>
+</Visibility>
+
+<Visibility for="agents">
+  - **One table at a time**: Each table commits on its own. If a run moves several tables, one can commit before a later one fails.
+  - **How updates are written**: New tables rewrite the data files a change touches. For large tables that change often, set `update_mode` to `merge-on-read`. See the [Iceberg sink](/pages/connectors/sinks/iceberg).
+  - **Schema changes**: New columns are added to the table. Type changes, nullability changes and dropped columns are never applied.
+  - **Partitioning**: Set `partition_by` on a table before its first run, such as `day(created_at)`. An existing table keeps its partitioning.
+  - **Maintenance**: Filament doesn't compact files or expire snapshots. Your catalog or a query engine does that. See [Table maintenance](/pages/connectors/sinks/iceberg#table-maintenance).
+</Visibility>
+
+<Note>
+  **Something not working?**
+
+  See [PostgreSQL CDC](/pages/how-to/troubleshooting#postgresql-cdc) in Troubleshooting.
+</Note>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Iceberg sink" href="/pages/connectors/sinks/iceberg">
+    Every setting, the type mapping and how commits work.
+  </Card>
+  <Card title="PostgreSQL source" href="/pages/connectors/sources/postgres">
+    Every setting, and how CDC behaves.
+  </Card>
+</CardGroup>

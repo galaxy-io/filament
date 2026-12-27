@@ -207,7 +207,8 @@ func TestStreamSuccessorHandover(t *testing.T) {
 
 // Stopping a stream on purpose withdraws a waiting successor.
 // A table that is read again in full, or comes back after it was removed, must
-// not resume the baseline it had. Every other table keeps its progress.
+// not resume the baseline it had, nor hand its sink the evidence certified with
+// it. Every other table keeps its progress and evidence.
 func TestStreamResetDropsBaselineProgress(t *testing.T) {
 	ctx := context.Background()
 	store, desired, versions := admissionFixture(t)
@@ -241,18 +242,24 @@ func TestStreamResetDropsBaselineProgress(t *testing.T) {
 		}
 		return state
 	}
-	// progress stores an unfinished cursor for each table.
+	// progress stores an unfinished cursor and sink evidence for each table.
 	progress := func(tables ...string) {
 		t.Helper()
 		positions := filament.DomainPositions{log: {Codec: "counter", Value: []byte("1")}}
+		evidence := map[string]filament.ReceiptEvidence{}
 		for _, table := range tables {
 			positions[streamkit.BaselineDomain(log, table)] = filament.Position{Codec: "baseline", Value: []byte(table)}
+			evidence[table] = filament.ReceiptEvidence{Format: "test", Version: 1, Payload: []byte(table)}
 		}
 		data, err := json.Marshal(positions)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := store.Pool().Exec(ctx, "UPDATE stream_epochs SET positions=$2 WHERE stream_id=$1", key.Stream.ID, data); err != nil {
+		proof, err := json.Marshal(evidence)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.Pool().Exec(ctx, "UPDATE stream_epochs SET positions=$2, evidence=$3 WHERE stream_id=$1", key.Stream.ID, data, proof); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -261,9 +268,15 @@ func TestStreamResetDropsBaselineProgress(t *testing.T) {
 		if len(state.CommittedPositions) != len(want)+1 {
 			t.Fatalf("positions = %v, want the log and %v", state.CommittedPositions, want)
 		}
+		if len(state.CommittedEvidence) != len(want) {
+			t.Fatalf("evidence = %v, want %v", state.CommittedEvidence, want)
+		}
 		for _, table := range want {
 			if _, ok := state.CommittedPositions[streamkit.BaselineDomain(log, table)]; !ok {
 				t.Fatalf("%s lost its progress: %v", table, state.CommittedPositions)
+			}
+			if _, ok := state.CommittedEvidence[table]; !ok {
+				t.Fatalf("%s lost its evidence: %v", table, state.CommittedEvidence)
 			}
 		}
 	}

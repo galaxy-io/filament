@@ -207,23 +207,30 @@ func (s *Source) ExtractFrom(ctx context.Context, sink arrowbatch.Inlet, opts fi
 			// No keyset plan → ctid fallback for this table (non-resumable).
 			shards, err := s.planShards(ctx, []string{table}, opts.Parallelism)
 			if err != nil {
-				return err
+				if err := contain(ctx, sink, table, err); err != nil {
+					return err
+				}
+				continue
 			}
 			for _, sh := range shards {
-				jobs = append(jobs, func(ctx context.Context, q querier) error {
-					err := s.extractShard(ctx, sink, q, sh, opts.Limit)
-					return err
-				})
+				jobs = append(jobs, containJob(sink, table, func(ctx context.Context, q querier) error {
+					return s.extractShard(ctx, sink, q, sh, opts.Limit)
+				}))
 			}
 			continue
 		}
 		qualified := pgx.Identifier{s.schema, table}.Sanitize()
 		dec, err := s.decoderFor(ctx, table, ks.Cols)
 		if err != nil {
-			return err
+			if err := contain(ctx, sink, table, err); err != nil {
+				return err
+			}
+			continue
 		}
 		if ks.Mode == checkpoint.ModeCtid {
-			jobs = append(jobs, s.ctidJobs(ctx, sink, table, qualified, ks, dec, opts.Limit)...)
+			for _, job := range s.ctidJobs(ctx, sink, table, qualified, ks, dec, opts.Limit) {
+				jobs = append(jobs, containJob(sink, table, job))
+			}
 			continue
 		}
 		bitmap := ks.Mode == checkpoint.ModeBitmap
@@ -232,14 +239,14 @@ func (s *Source) ExtractFrom(ctx context.Context, sink arrowbatch.Inlet, opts fi
 				if ks.Shards[i].Done {
 					continue // already fully read+written in a prior run
 				}
-				jobs = append(jobs, func(ctx context.Context, q querier) error {
+				jobs = append(jobs, containJob(sink, table, func(ctx context.Context, q querier) error {
 					return s.extractBitmapShard(ctx, sink, q, ksh, opts.Limit)
-				})
+				}))
 				continue
 			}
-			jobs = append(jobs, func(ctx context.Context, q querier) error {
+			jobs = append(jobs, containJob(sink, table, func(ctx context.Context, q querier) error {
 				return s.extractKeysetShard(ctx, sink, q, ksh, opts.Limit)
-			})
+			}))
 		}
 	}
 	return s.runConcurrent(ctx, opts.Parallelism, jobs)

@@ -1,0 +1,64 @@
+---
+title: "Shopify source connector"
+sidebarTitle: "Shopify"
+description: "Read the shop, products, customers and orders from a Shopify store with Filament, the open-source data movement engine."
+icon: "https://cdn.getgalaxy.io/sources/source-icon-shopify-dark.svg"
+---
+
+Connector ID `shopify`
+
+The Shopify source reads a store through the
+[GraphQL Admin API](https://shopify.dev/docs/api/admin-graphql). Shopify's REST
+Admin API is a legacy API, so this connector uses GraphQL only. It is built with
+an [HTTP manifest](/pages/connectors/building-a-connector/http-manifests) and
+targets API version `2026-10`. It is a preview: the resources follow Shopify's
+published schema and have not yet been validated against a live store. Future
+releases may add columns and resources.
+
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Shopify** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-shopify --source-connector shopify
+    ```
+
+    Add a flag for each connection setting below. A setting such as `access_token` becomes `--source-access-token`.
+  </Tab>
+</Tabs>
+
+## Configuration
+
+| Field | Scope | Default | Description |
+|---|---|---|---|
+| `shop` | Connection | | Required. Store subdomain, the part before `.myshopify.com`. |
+| `access_token` | Connection | | Required. Secret. Admin API access token of a custom app. |
+
+In the Shopify admin, create a custom app and grant it the `read_products`,
+`read_orders` and `read_customers` Admin API scopes, then install it and copy
+its Admin API access token. Without the `read_all_orders` scope Shopify returns
+only orders from the last 60 days, so add that scope to read older orders.
+Connection testing reads the shop.
+
+## Resources
+
+| Resource | Sync | Notes |
+|---|---|---|
+| `shop` | Full | Connection probe. One row. |
+| `products` | Incremental | By `updated_at`. |
+| `customers` | Incremental | By `updated_at`. Email and phone come from the customer's default email address and phone number. |
+| `orders` | Incremental | By `updated_at`. Money amounts are strings with the shop currency alongside. |
+
+Each resource ends with `raw`, the selected fields the manifest does not
+project. Incremental resources re-read the last five minutes on each run, so a
+row can arrive twice and the sink keeps one copy per `id`.
+
+## Rate limits
+
+The GraphQL Admin API limits by calculated query cost, not by request count.
+The connector reads 50 records per request and sends one request every two
+seconds, which stays under the restore rate of a standard store. A throttled
+response is reported as an error.

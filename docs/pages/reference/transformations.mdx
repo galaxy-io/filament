@@ -1,0 +1,186 @@
+---
+title: "Transformation reference"
+sidebarTitle: "Transformations"
+description: "The rules for a transformation definition, its steps, its expressions and how Filament checks it."
+---
+
+For a walkthrough, see [Transform data in a pipeline](/pages/how-to/transform-data). For the function list, see [Transformation functions](/pages/reference/transformation-functions).
+
+## Definition
+
+```yaml Definition
+version: 1
+resources:
+  users:
+    steps:
+      - rename:
+          email_address: email
+      - drop: [internal_note, legacy_flag]
+      - compute:
+          email: {lower: {trim: {col: email}}}
+        where: {is_null: {col: deleted_at}}
+```
+
+| Field | Value |
+| --- | --- |
+| `version` | Always `1` |
+| `resources` | Each resource to transform, with its `steps`. A resource that isn't named passes through unchanged. |
+| A step | Exactly one of `rename`, `drop`, `compute` or `alchemy` |
+| `where` | A condition on a `compute` step only |
+
+JSON with the same shape is accepted anywhere YAML is. The API carries it as JSON. Through the API, a pipeline edge for one resource may only define that resource.
+
+## Steps
+
+Steps run in order, and each step sees the columns as the previous step left them.
+
+| Step | Shape | Effect |
+| --- | --- | --- |
+| `rename` | Map of current name to new name | Changes names, keeps values and types |
+| `drop` | List of names | Removes the columns |
+| `compute` | Map of column name to expression | Sets each named column, adding it when it doesn't exist |
+| `alchemy` | `function` and `version` | Runs a pinned Alchemy function over the batch and takes its output as the row |
+
+### Rename
+
+- Every current name must exist and every new name must be free.
+- A primary key column can't be renamed.
+- A name that starts with `_filament_` is reserved.
+- Entries in one step are independent. A name that another entry in the same step frees isn't available to it. Use two steps.
+
+### Drop
+
+- Every name must exist.
+- A primary key column can't be dropped.
+
+### Compute
+
+- Every entry is evaluated against the columns as they stood before the step. Then all entries are assigned together.
+- Entries in one step can't refer to each other. Put a dependent computation in a later step.
+- An entry on an existing column replaces it and may change its type.
+- An entry on a new column appends it. New columns from one step land after the existing ones, in name order.
+- A computed column is always nullable.
+- The name can't be a primary key column or start with `_filament_`.
+
+### Where
+
+- `where` limits a `compute` step to the rows its condition matches.
+- The condition must produce a `bool`. A row where it is null isn't matched.
+- On an unmatched row, an existing column keeps its value and a new column is null.
+- A `compute` under `where` on an existing column must keep that column's type.
+
+### Alchemy
+
+```yaml Definition
+- alchemy:
+    function: fn_enrich_company
+    version: 3
+```
+
+The step sends the batch to a function running on [Alchemy](https://github.com/galaxy-io/alchemy) and takes what it returns as the row. To load the rows a function fetches as a table of their own, use the [Alchemy source](/pages/connectors/sources/alchemy) instead.
+
+| Rule | Detail |
+| --- | --- |
+| Version | Required, so every run of a pipeline runs the same code. A new version changes nothing until the step is pinned to it. |
+| Contract | The function must have an Arrow contract. |
+| Input | Names the columns the function reads. Each must exist with the same Arrow type, and a nullable column needs a nullable input field. Only those columns are sent. |
+| Output | Becomes the row. The columns are exactly the output fields, in contract order. A column the output doesn't name is dropped. |
+| Types | An output field may reuse an input name and change its type. |
+| Primary keys | Every primary key column must be in the output with its type unchanged, and every call must return its values unchanged. |
+| Reserved names | Names that start with `_filament_` can't be written. |
+| Logical types | A `filament.logical` field metadata entry names the logical type, so a `utf8` field can come back as `json` or `uuid`. Without it the Arrow type decides. An Arrow type with no logical equivalent fails validation. |
+| Rows | The function returns exactly one row for each input row, in order. It can't filter rows. |
+
+Set `reshapes` to lift the primary key and row rules.
+
+```yaml Definition
+- alchemy:
+    function: fn_split_notes
+    version: 2
+    reshapes: true
+```
+
+- A reshaping function may return any number of rows, in any order, under new primary key values.
+- Its output replaces the batch.
+- The step is called once for each batch, so its calls aren't joined.
+- A CDC run ignores `reshapes` and holds the step to one row for each input row with unchanged keys.
+
+## Expressions
+
+| Form | Example | Meaning |
+| --- | --- | --- |
+| Literal | `"vip"`, `10000`, `0.5`, `true` | A constant |
+| Column | `{col: email}` | The column's current value |
+| Call | `{lower: {col: email}}` or `{concat: [{col: a}, "-", {col: b}]}` | A function over its arguments |
+
+- A call with one argument may pass it directly. A call with several passes a list.
+- Calls nest to any depth.
+- The function names are a closed set. Anything else fails the grammar check.
+
+### Literals
+
+| In YAML | Type |
+| --- | --- |
+| An integer | `int64` |
+| A number with a fraction | `float64` |
+| A quoted value | `string` |
+| `true` or `false` | `bool` |
+
+There is no date literal and no null literal.
+
+Where a function needs its arguments to share a type, a literal widens to the column it sits beside when the value fits.
+
+- `{eq: [{col: quantity}, 1]}` compares an `int16` column with an `int16` literal.
+- A literal that doesn't fit, such as `70000` beside an `int16` column, is an error.
+- A `decimal` column takes an integer or fractional literal when the literal needs no more scale or precision than the column has.
+- A decimal column with precision above 38 is carried as text, and no literal can stand beside it.
+
+## Validation
+
+Compiling a definition reports every issue at once, each with the path where it sits. `resources["users"].steps[2].compute["email"].lower[0]` is the first argument of the `lower` call that computes `email` in the third step.
+
+The web builder places issues by those paths. The API returns them on the edge or from `ValidateTransform`.
+
+The checks run in this order.
+
+1. **Grammar.** `version` is 1, every step has exactly one of its four keys, `where` sits only on a `compute` step, and every function name is in the catalog. The grammar is a JSON schema that `ListTransformFunctions` returns, so a client can check shape before sending.
+2. **Columns.** Every column a step names exists in the layout the previous steps left, and the primary key and reserved name rules hold.
+3. **Calls.** Every call has the right number of arguments, each argument is a column or a literal as the function requires, the types match, and literals fit the column they widen to. Function rules such as a valid pattern or a positive `substring` start run here too.
+4. **Conditions.** A `where` condition is a `bool`, and a `compute` under it keeps an existing column's type.
+5. **Alchemy.** Every `alchemy` step names a version that is ready and has an Arrow contract, and the contract fits the layout. An issue on `resources["users"].steps[1].alchemy.function` gives Alchemy's reason, such as a version that is still building.
+
+Steps that compile still shape the output when another step fails. `ValidateTransform` reports the resulting columns and the type of every expression that compiled, alongside the issues.
+
+## At run time
+
+- A plan is compiled once for each resource, when the source opens its first batch for that resource, against the schema the source supplies.
+- The plan applies to every batch as a fixed list of whole-column operations over Arrow arrays. Columns no step touches are shared with the source batch, not copied.
+- The transform runs before the integrity checksum, so the checksum and the `batch.written` fact describe the transformed batch.
+- Filament's own `_filament_` columns are appended after the transform and are never visible to it.
+- Each transformed batch publishes `batch.transformed` with its record count, bytes and the time the plan took.
+- A batch the plan can't transform fails the run. That covers a `to_date` value that doesn't parse, division by zero and integer overflow.
+
+### Alchemy steps at run time
+
+| Behavior | Detail |
+| --- | --- |
+| Batching | Consecutive batches join into one function call, up to `ALCHEMY_BATCH_MAX_BYTES`. |
+| Concurrency | Up to `ALCHEMY_MAX_IN_FLIGHT` calls are in flight. |
+| When a call goes out | When the size limit is reached, when the resource completes, at a barrier, and once its first batch is older than the flush interval. |
+| Checkpoints | The output is split back into the original batches, so checkpoints advance batch by batch. |
+| Facts | Each call publishes `batch.function_invoked` with the function, version, invocation ID, records, attempts and duration. |
+| Large batches | A single source batch over `ALCHEMY_BATCH_MAX_BYTES` still goes out whole. Only a call over Alchemy's 64 MiB payload limit is split by rows. |
+| Timeouts | A function's timeout must leave room for a call of `ALCHEMY_BATCH_MAX_BYTES` or of the largest source batch, whichever is bigger. |
+
+Alchemy retries a failed function as its configuration says. When it gives up, three things happen.
+
+- The call publishes `batch.function_failed` and the run fails.
+- Nothing of that resource at or after the failed batch is written. Its checkpoint never moves past it, and a resumed run sends the same batch again.
+- Other resources keep their own checkpoints.
+
+## Limits
+
+- Steps never remove rows, except an `alchemy` step that sets `reshapes`.
+- A transformation sees one resource at a time. There are no joins, lookups or aggregations.
+- The function catalog is closed. `to_date` is the only type conversion. Anything else belongs in an `alchemy` step.
+- Literals are strings, integers, floats and booleans only.

@@ -12,7 +12,7 @@ from .auth_v1role import AuthV1Role
 class AuthV1ServiceAccount(UniversalBaseModel):
     """
     ServiceAccount is a non-human identity used by automation such as the
-     filament CLI. Its client secret is never returned by list operations.
+     app's CLI. Its client secret is never returned by list operations.
     """
 
     user_id: typing_extensions.Annotated[

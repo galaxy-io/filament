@@ -1,0 +1,107 @@
+resources:
+  # These rows are a subset of the search_analytics reports, not an addition.
+
+  # The search types that report generative AI features.
+  - name: generative_ai_targets
+    path: /webmasters/v3/sites
+    capture_only: true
+    response:
+      records: '$.siteEntry.#(permissionLevel!="siteUnverifiedUser")#|[#.{siteUrl,"type":!"web"},#.{siteUrl,"type":!"webMultimodal"},#.{siteUrl,"type":!"discover"}]|@flatten'
+      cardinality: many
+      pagination: none
+    capture: {site_url: siteUrl, search_type: type}
+
+  - name: generative_ai_by_date
+    path: /webmasters/v3/sites/{{ parent.site_url | url_encode }}/searchAnalytics/query
+    method: POST
+    for_each: generative_ai_targets
+    primary_key: [site_url, search_type, date]
+    body:
+      encoding: json
+      template:
+        startDate: "{{ config.start_date }}"
+        endDate: "2099-12-31"
+        type: "{{ parent.search_type }}"
+        dimensions: [date]
+        scope: generativeAi
+    response:
+      records: $.rows
+      cardinality: many
+    pagination:
+      offset: {offset: body.startRow, limit: body.rowLimit, page_size: 25000}
+    incremental:
+      cursor_field: date
+      checkpoint_key: generative_ai_by_date.date
+      start_param: startDate
+      inject_into: body
+      comparator: time
+      value_date_format: "2006-01-02"
+      overlap_seconds: 604800
+      commit_on_complete: true
+    use_fields: [report]
+    fields:
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: generative_ai_by_country
+    path: /webmasters/v3/sites/{{ parent.site_url | url_encode }}/searchAnalytics/query
+    method: POST
+    for_each: generative_ai_targets
+    primary_key: [site_url, search_type, date, country]
+    body:
+      encoding: json
+      template:
+        startDate: "{{ config.start_date }}"
+        endDate: "2099-12-31"
+        type: "{{ parent.search_type }}"
+        dimensions: [date, country]
+        scope: generativeAi
+    response:
+      records: $.rows
+      cardinality: many
+    pagination:
+      offset: {offset: body.startRow, limit: body.rowLimit, page_size: 25000}
+    incremental:
+      cursor_field: date
+      checkpoint_key: generative_ai_by_country.date
+      start_param: startDate
+      inject_into: body
+      comparator: time
+      value_date_format: "2006-01-02"
+      overlap_seconds: 604800
+      commit_on_complete: true
+    use_fields: [report]
+    fields:
+      country: {path: keys.1, type: string}
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: generative_ai_by_page
+    path: /webmasters/v3/sites/{{ parent.site_url | url_encode }}/searchAnalytics/query
+    method: POST
+    for_each: generative_ai_targets
+    primary_key: [site_url, search_type, date, page]
+    body:
+      encoding: json
+      template:
+        startDate: "{{ config.start_date }}"
+        endDate: "2099-12-31"
+        type: "{{ parent.search_type }}"
+        dimensions: [date, page]
+        scope: generativeAi
+    response:
+      records: $.rows
+      cardinality: many
+    pagination:
+      offset: {offset: body.startRow, limit: body.rowLimit, page_size: 25000}
+    incremental:
+      cursor_field: date
+      checkpoint_key: generative_ai_by_page.date
+      start_param: startDate
+      inject_into: body
+      comparator: time
+      value_date_format: "2006-01-02"
+      overlap_seconds: 604800
+      commit_on_complete: true
+    use_fields: [report]
+    fields:
+      page: {path: keys.1, type: string}
+      raw: {path: $, type: json, mode: remainder}

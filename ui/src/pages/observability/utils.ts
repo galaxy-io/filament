@@ -1,6 +1,8 @@
 import { create } from "@bufbuild/protobuf";
 import { match } from "ts-pattern";
 
+import { formatDate } from "@galaxy-io/dls/utils/format";
+
 import type { Pipeline } from "@/gen/ingestion/v1/pipelines_pb";
 import { RunStatus } from "@/gen/ingestion/v1/runs_pb";
 import {
@@ -35,7 +37,7 @@ export const formatBucketKey = (bucketStartMs: TimeseriesPoint["bucketStartMs"])
   bucketStartMs.toString();
 
 const formatHourBucketLabel = (bucketKey: string) =>
-  `${new Date(Number(bucketKey)).getHours().toString().padStart(2, "0")}:00`;
+  formatDate(Number(bucketKey), { style: "time", hour12: false });
 
 const formatDayBucketLabel = (bucketKey: string) => {
   const date = new Date(Number(bucketKey) + OBSERVABILITY_DAY_BUCKET_MIDPOINT_MS);

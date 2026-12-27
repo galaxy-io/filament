@@ -13,4 +13,5 @@ export interface IngestionV1CreatePipelineVersionRequest {
     "Connect-Timeout-Ms"?: Filament.ConnectTimeoutHeader;
     pipelineId?: string;
     graph?: Filament.IngestionV1PipelineGraph;
+    expectedVersionId?: string;
 }

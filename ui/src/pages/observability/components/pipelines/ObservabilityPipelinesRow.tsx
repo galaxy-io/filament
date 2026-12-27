@@ -2,9 +2,9 @@ import type { FC } from "react";
 
 import { styled } from "@linaria/react";
 
-import Beacon, { BeaconSize } from "@galaxy-io/dls/beacons/Beacon";
+import Beacon, { BeaconShape, BeaconSize } from "@galaxy-io/dls/beacons/Beacon";
 import Flex, { AlignItems } from "@galaxy-io/dls/layout/Flex";
-import { FOCUS_RING, HAIRLINE_WIDTH, TRUNCATE } from "@galaxy-io/dls/styles/mixins";
+import { FOCUS_RING, TRUNCATE } from "@galaxy-io/dls/styles/mixins";
 import Text, { TextSize, TextVariant } from "@galaxy-io/dls/text/Text";
 import { FontFamily } from "@galaxy-io/dls/theme/enums";
 import { t } from "@galaxy-io/dls/theme/tokens/t";
@@ -21,11 +21,11 @@ import RouterLink from "@/components/RouterLink";
 
 import {
   OBSERVABILITY_PIPELINE_HEALTH_TO_LAST_RUN_VARIANT_MAP,
-  OBSERVABILITY_PIPELINES_COLUMNS,
   OBSERVABILITY_PIPELINES_ROW_HEIGHT,
 } from "@/pages/observability/components/pipelines/constants";
 import ObservabilityPipelinesBar from "@/pages/observability/components/pipelines/ObservabilityPipelinesBar";
 import ObservabilityPipelinesColumnCell from "@/pages/observability/components/pipelines/ObservabilityPipelinesColumnCell";
+import ObservabilityPipelinesGrid from "@/pages/observability/components/pipelines/ObservabilityPipelinesGrid";
 import {
   type ObservabilityPipelinesCell,
   ObservabilityPipelinesColumn,
@@ -36,15 +36,9 @@ import { createFilamentHref, FilamentPath } from "@/module/paths";
 
 import { formatTimestamp } from "@/utils/format";
 
-const ObservabilityPipelinesRowFrame = styled.div`
+const ObservabilityPipelinesRowFrame = styled(ObservabilityPipelinesGrid)`
   position: relative;
-  display: grid;
-  grid-template-columns: ${OBSERVABILITY_PIPELINES_COLUMNS};
-  column-gap: ${t.space[16]};
-  align-items: center;
   height: ${OBSERVABILITY_PIPELINES_ROW_HEIGHT}px;
-  padding: 0 ${t.space[12]};
-  border-bottom: ${HAIRLINE_WIDTH} solid ${t.color.border.primary};
   transition: background-color ${t.duration.fast};
 
   &:hover {
@@ -89,7 +83,15 @@ const ObservabilityPipelinesRow: FC<ObservabilityPipelinesRowProps> = ({
 
   const renderLastRun = () => {
     if (health === ObservabilityPipelineHealth.RUNNING) {
-      return <Beacon color="blue" size={BeaconSize.SMALL} label="Running" isPulse />;
+      return (
+        <Beacon
+          shape={BeaconShape.SQUARE}
+          color="blue"
+          size={BeaconSize.SMALL}
+          label="Running"
+          isPulse
+        />
+      );
     }
     if (!lastRun) {
       return (
@@ -114,7 +116,7 @@ const ObservabilityPipelinesRow: FC<ObservabilityPipelinesRowProps> = ({
   };
 
   return (
-    <ObservabilityPipelinesRowFrame data-pipelines-grid>
+    <ObservabilityPipelinesRowFrame>
       <ObservabilityPipelinesColumnCell column={ObservabilityPipelinesColumn.FLOW}>
         <PipelineFlow
           sourceId={sourceId}
@@ -147,7 +149,7 @@ const ObservabilityPipelinesRow: FC<ObservabilityPipelinesRowProps> = ({
       </ObservabilityPipelinesColumnCell>
       <ObservabilityPipelinesColumnCell column={ObservabilityPipelinesColumn.RECORDS}>
         <Text size={TextSize.BODY_SM} family={FontFamily.MONO} align="right">
-          {lastRun ? formatNumber(lastRun.records) : EMPTY_VALUE}
+          {formatNumber(lastRun?.records)}
         </Text>
       </ObservabilityPipelinesColumnCell>
     </ObservabilityPipelinesRowFrame>

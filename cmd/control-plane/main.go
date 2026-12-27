@@ -25,6 +25,7 @@ import (
 	"github.com/galaxy-io/filament/internal/modules/scheduler"
 	"github.com/galaxy-io/filament/internal/modules/streamsupervisor"
 	"github.com/galaxy-io/filament/internal/modules/tracker"
+	"github.com/galaxy-io/filament/internal/modules/usagedata"
 	"github.com/galaxy-io/filament/internal/modules/webhookretention"
 	"github.com/galaxy-io/filament/module"
 	"github.com/galaxy-io/filament/runner"
@@ -101,6 +102,9 @@ func run(ctx context.Context) error {
 	if retention != nil {
 		mods = append(mods, retention)
 	}
+	mode := dispatchMode()
+	reporter := usagedata.New("control-plane", mode)
+	mods = append(mods, reporter)
 	h, err := boot.Mount(ctx, deps, eventBus, mods...)
 	if err != nil {
 		return err
@@ -120,12 +124,8 @@ func run(ctx context.Context) error {
 		streams.Start(ctx)
 		defer streams.Close()
 	}
-	startControlModules(ctx, sched, reap, retention)
+	startControlModules(ctx, sched, reap, retention, reporter)
 	healthState.MarkStarted()
-	mode := os.Getenv("DISPATCH_MODE")
-	if mode == "" {
-		mode = "kubernetes"
-	}
 	log.Info("control-plane started",
 		filament.Field{Key: "event.name", Value: "control_plane.started"},
 		filament.Field{Key: "dispatch_mode", Value: mode},
@@ -146,8 +146,9 @@ func run(ctx context.Context) error {
 	}
 }
 
-func startControlModules(ctx context.Context, sched *scheduler.Module, reap *reaper.Module, retention *webhookretention.Module) {
+func startControlModules(ctx context.Context, sched *scheduler.Module, reap *reaper.Module, retention *webhookretention.Module, reporter *usagedata.Module) {
 	sched.Start(ctx)
+	reporter.Start(ctx)
 	if reap != nil {
 		reap.Start(ctx)
 	}
@@ -166,6 +167,13 @@ func shutdownHealth(srv *http.Server, state *health.State, log filament.Logger) 
 	}
 }
 
+func dispatchMode() string {
+	if mode := os.Getenv("DISPATCH_MODE"); mode != "" {
+		return mode
+	}
+	return "kubernetes"
+}
+
 func healthAddress() string {
 	if addr := os.Getenv("HEALTH_ADDR"); addr != "" {
 		return addr
@@ -174,23 +182,23 @@ func healthAddress() string {
 }
 
 // controlModules assembles the control plane's modules around the dispatcher,
-// which is nil under worker dispatch. The reaper mounts only under kubernetes
-// dispatch: staleness means death only where heartbeats exist, and a
-// long-lived worker's runs don't emit them. The workload probe holds kills for
-// workers that are up but silent and for Requested runs that were never
-// dispatched.
+// which is nil under worker dispatch. Both one-shot and long-lived workers emit
+// periodic run.heartbeat facts, so the reaper mounts in every dispatch mode:
+// with a WorkloadProbe when the dispatcher exposes one (holding live-but-silent
+// pods and sweeping finished Requested pods), and in staleness-only mode for
+// Running runs when no workload probe exists (worker dispatch).
 func controlModules(sched *scheduler.Module, dispatcher module.Module) ([]module.Module, *reaper.Module) {
 	mods := []module.Module{tracker.New(), sched, notifier.New()}
 	if dispatcher != nil {
 		mods = append(mods, dispatcher)
 	}
-	prober, ok := dispatcher.(interface {
+	var opts []reaper.Option
+	if prober, ok := dispatcher.(interface {
 		Workload(context.Context, filament.RunID) (filament.Workload, error)
-	})
-	if !ok {
-		return mods, nil
+	}); ok {
+		opts = append(opts, reaper.WithWorkloadProbe(prober.Workload))
 	}
-	reap := reaper.NewFromEnv(reaper.WithWorkloadProbe(prober.Workload))
+	reap := reaper.NewFromEnv(opts...)
 	return append(mods, reap), reap
 }
 

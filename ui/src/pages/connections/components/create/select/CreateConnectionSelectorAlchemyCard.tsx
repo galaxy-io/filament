@@ -9,7 +9,7 @@ import GalaxyAlchemyWordmark from "@galaxy-io/dls/brand/GalaxyAlchemyWordmark";
 import Button, { ButtonVariant } from "@galaxy-io/dls/buttons/Button";
 import { ChipSize } from "@galaxy-io/dls/chips/Chip";
 import Spinner from "@galaxy-io/dls/feedback/Spinner";
-import Icon, { IconVariant, IconWeight } from "@galaxy-io/dls/icons/Icon";
+import Icon, { IconVariant } from "@galaxy-io/dls/icons/Icon";
 import Flex, { AlignItems, FlexDirection, JustifyContent } from "@galaxy-io/dls/layout/Flex";
 import FlexItem from "@galaxy-io/dls/layout/FlexItem";
 import Text, { TextSize, TextVariant } from "@galaxy-io/dls/text/Text";
@@ -31,6 +31,7 @@ import {
   CREATE_CONNECTION_SELECTOR_ALCHEMY_DESCRIPTION_MAX_WIDTH,
   CREATE_CONNECTION_SELECTOR_ALCHEMY_OFF_DESCRIPTION,
   CREATE_CONNECTION_SELECTOR_ALCHEMY_STATUS_ICON_SIZE,
+  CREATE_CONNECTION_SELECTOR_ALCHEMY_WORDMARK_SIZE,
   CREATE_CONNECTION_SELECTOR_CARD_MIN_HEIGHT,
 } from "@/pages/connections/constants";
 
@@ -92,7 +93,6 @@ const CreateConnectionSelectorAlchemyCard: FC<CreateConnectionSelectorAlchemyCar
           <Icon
             component={XCircleIcon}
             size={CREATE_CONNECTION_SELECTOR_ALCHEMY_STATUS_ICON_SIZE}
-            weight={IconWeight.FILL}
             variant={IconVariant.ERROR}
           />
           <Text variant={TextVariant.SECONDARY}>Not responding</Text>
@@ -117,7 +117,6 @@ const CreateConnectionSelectorAlchemyCard: FC<CreateConnectionSelectorAlchemyCar
         <Icon
           component={CheckCircleIcon}
           size={CREATE_CONNECTION_SELECTOR_ALCHEMY_STATUS_ICON_SIZE}
-          weight={IconWeight.FILL}
           variant={IconVariant.SUCCESS}
         />
         <Text variant={TextVariant.SECONDARY}>Available</Text>
@@ -158,7 +157,7 @@ const CreateConnectionSelectorAlchemyCard: FC<CreateConnectionSelectorAlchemyCar
           gap={8}
           minHeight={CONNECTOR_TILE_SIZE_TO_SIZE_MAP[ConnectorTileSize.LARGE]}
         >
-          <GalaxyAlchemyWordmark />
+          <GalaxyAlchemyWordmark size={CREATE_CONNECTION_SELECTOR_ALCHEMY_WORDMARK_SIZE} />
           <Flex alignItems={AlignItems.CENTER} gap={4}>
             <ConnectorPreviewChip isPreview={connector.isPreview} />
             <ConnectionKindChip kind={connector.kind} size={ChipSize.SMALL} />

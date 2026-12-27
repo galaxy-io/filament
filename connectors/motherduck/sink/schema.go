@@ -185,11 +185,7 @@ func (s *Sink) ensureAppendTable(ctx context.Context, conn *pooledConnection, re
 // position, and an existing table may hold its columns in another order or
 // carry columns the source lacks.
 func (s *Sink) destinationColumns(ctx context.Context, conn *pooledConnection, resource string) ([]string, error) {
-	query := "SELECT column_name FROM duckdb_columns() WHERE schema_name = " + quoteLiteral(s.schema) +
-		" AND table_name = " + quoteLiteral(resource)
-	if s.database != "" {
-		query += " AND database_name = " + quoteLiteral(s.database)
-	}
+	query := "SELECT column_name FROM duckdb_columns() WHERE " + s.tableFilter(resource)
 	rows, err := conn.conn.(driver.QueryerContext).QueryContext(ctx, query+" ORDER BY column_index", nil)
 	if err != nil {
 		return nil, fmt.Errorf("%s sink: inspect columns for %q: %w", s.Name(), resource, err)
@@ -296,11 +292,7 @@ func (s *Sink) createStageTable(
 // one. The merge would fail at commit otherwise, so the run is refused up front
 // instead of migrated.
 func (s *Sink) verifyPrimaryKey(ctx context.Context, conn *pooledConnection, resource string, keys []string) error {
-	query := "SELECT constraint_column_names FROM duckdb_constraints() WHERE constraint_type = 'PRIMARY KEY'" +
-		" AND schema_name = " + quoteLiteral(s.schema) + " AND table_name = " + quoteLiteral(resource)
-	if s.database != "" {
-		query += " AND database_name = " + quoteLiteral(s.database)
-	}
+	query := "SELECT constraint_column_names FROM duckdb_constraints() WHERE constraint_type = 'PRIMARY KEY' AND " + s.tableFilter(resource)
 	rows, err := conn.conn.(driver.QueryerContext).QueryContext(ctx, query, nil)
 	if err != nil {
 		return fmt.Errorf("%s sink: inspect primary key for %q: %w", s.Name(), resource, err)

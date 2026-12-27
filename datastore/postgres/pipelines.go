@@ -14,6 +14,7 @@ import (
 	"github.com/galaxy-io/filament"
 	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
 	"github.com/galaxy-io/filament/datastore/postgres/sqlcgen"
+	"github.com/galaxy-io/filament/internal/resolution"
 )
 
 // CreatePipeline stores a new pipeline.
@@ -55,6 +56,7 @@ func (s *Store) CreatePipelineWithSchedule(ctx context.Context, p *ingestionv1.P
 		ExecutionMode:       int32(p.GetExecutionMode()),
 		WorkerConfiguration: workerCfg,
 		FailOnError:         p.GetFailOnError(),
+		DisableConformance:  p.GetDisableConformance(),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("datastore/postgres: create pipeline: %w", err)
@@ -78,20 +80,44 @@ func (s *Store) CreatePipelineWithSchedule(ctx context.Context, p *ingestionv1.P
 
 // CreatePipelineVersion appends an immutable graph version to a pipeline.
 func (s *Store) CreatePipelineVersion(ctx context.Context, tenant filament.TenantID, pipelineID string, v *ingestionv1.PipelineVersion) (*ingestionv1.PipelineVersion, error) {
+	id := uuid.NewString()
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	q := s.q.WithTx(tx)
+	base, err := q.LockSchemaVersion(ctx, sqlcgen.LockSchemaVersionParams{TenantID: string(tenant), PipelineID: pipelineID})
+	var baseID string
+	var prior []byte
+	if err == nil {
+		baseID, prior = base.ID, []byte(base.Graph)
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
+	v, previous, err := resolution.PrepareVersion(prior, v)
+	if err != nil {
+		return nil, err
+	}
 	graph, err := protojson.Marshal(v.GetGraph())
 	if err != nil {
 		return nil, fmt.Errorf("datastore/postgres: marshal graph: %w", err)
 	}
-	id := uuid.NewString()
-	row, err := s.q.CreatePipelineVersion(ctx, sqlcgen.CreatePipelineVersionParams{TenantID: string(tenant), PipelineID: pipelineID, ID: id, Graph: graph})
+	row, err := q.CreatePipelineVersion(ctx, sqlcgen.CreatePipelineVersionParams{TenantID: string(tenant), PipelineID: pipelineID, ID: id, Graph: graph, CreatedByUserID: pgtype.Text{String: v.CreatedByUserId, Valid: v.CreatedByUserId != ""}})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("pipeline %q: %w", pipelineID, filament.ErrNotFound)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("datastore/postgres: create pipeline version: %w", err)
 	}
+	if err := resolution.SaveVersion(ctx, schemaRepo{ctx, q, string(tenant), pipelineID}, baseID, previous, v, row.Version); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
 	createdAt := timestampMillis(row.CreatedAt)
-	return &ingestionv1.PipelineVersion{Id: row.ID, Version: row.Version, Graph: v.GetGraph(), CreatedAt: createdAt, UpdatedAt: createdAt}, nil
+	return &ingestionv1.PipelineVersion{Id: row.ID, Version: row.Version, Graph: v.GetGraph(), CreatedByUserId: v.CreatedByUserId, CreatedAt: createdAt, UpdatedAt: createdAt}, nil
 }
 
 // UpdatePipeline updates a pipeline's mutable metadata.
@@ -104,7 +130,11 @@ func (s *Store) UpdatePipeline(ctx context.Context, p *ingestionv1.Pipeline) (*i
 	if p.FailOnError != nil {
 		setting = pgtype.Bool{Bool: p.GetFailOnError(), Valid: true}
 	}
-	n, err := s.q.UpdatePipeline(ctx, sqlcgen.UpdatePipelineParams{TenantID: p.GetTenantId(), PipelineID: p.GetId(), Name: p.GetName(), Description: p.GetDescription(), ExecutionMode: int32(p.GetExecutionMode()), WorkerConfiguration: workerCfg, FailOnError: setting})
+	conformance := pgtype.Bool{}
+	if p.DisableConformance != nil {
+		conformance = pgtype.Bool{Bool: p.GetDisableConformance(), Valid: true}
+	}
+	n, err := s.q.UpdatePipeline(ctx, sqlcgen.UpdatePipelineParams{TenantID: p.GetTenantId(), PipelineID: p.GetId(), Name: p.GetName(), Description: p.GetDescription(), ExecutionMode: int32(p.GetExecutionMode()), WorkerConfiguration: workerCfg, FailOnError: setting, DisableConformance: conformance})
 	if err != nil {
 		return nil, fmt.Errorf("datastore/postgres: update pipeline: %w", err)
 	}
@@ -127,6 +157,7 @@ func (s *Store) LoadPipeline(ctx context.Context, tenant filament.TenantID, id s
 	out := pipelineFromRow(row.ID, row.TenantID, row.Name, row.Description)
 	out.ExecutionMode = ingestionv1.ExecutionMode(row.ExecutionMode)
 	out.FailOnError = &row.FailOnError
+	out.DisableConformance = &row.DisableConformance
 	if row.CurrentVersionID.Valid {
 		out.CurrentVersion, err = s.LoadPipelineVersion(ctx, tenant, row.ID, 0)
 		if err != nil {
@@ -210,6 +241,7 @@ func (s *Store) ListPipelines(ctx context.Context, f filament.PipelineFilter) ([
 		out[i] = pipelineFromRow(row.ID, row.TenantID, row.Name, row.Description)
 		out[i].ExecutionMode = ingestionv1.ExecutionMode(row.ExecutionMode)
 		out[i].FailOnError = &row.FailOnError
+		out[i].DisableConformance = &row.DisableConformance
 		if row.CurrentVersionID.Valid {
 			out[i].CurrentVersion, err = s.LoadPipelineVersion(ctx, filament.TenantID(row.TenantID), row.ID, 0)
 			if err != nil {

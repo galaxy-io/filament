@@ -38,6 +38,7 @@ class RunClient:
         *,
         connect_timeout_ms: typing.Optional[ConnectTimeoutHeader] = None,
         run_id: typing.Optional[str] = OMIT,
+        include_schema_history: typing.Optional[bool] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> IngestionV1GetRunResponse:
         """
@@ -47,6 +48,8 @@ class RunClient:
             Define the timeout, in ms
 
         run_id : typing.Optional[str]
+
+        include_schema_history : typing.Optional[bool]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -69,7 +72,10 @@ class RunClient:
         )
         """
         _response = self._raw_client.get(
-            connect_timeout_ms=connect_timeout_ms, run_id=run_id, request_options=request_options
+            connect_timeout_ms=connect_timeout_ms,
+            run_id=run_id,
+            include_schema_history=include_schema_history,
+            request_options=request_options,
         )
         return _response.data
 
@@ -218,6 +224,7 @@ class AsyncRunClient:
         *,
         connect_timeout_ms: typing.Optional[ConnectTimeoutHeader] = None,
         run_id: typing.Optional[str] = OMIT,
+        include_schema_history: typing.Optional[bool] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> IngestionV1GetRunResponse:
         """
@@ -227,6 +234,8 @@ class AsyncRunClient:
             Define the timeout, in ms
 
         run_id : typing.Optional[str]
+
+        include_schema_history : typing.Optional[bool]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -257,7 +266,10 @@ class AsyncRunClient:
         asyncio.run(main())
         """
         _response = await self._raw_client.get(
-            connect_timeout_ms=connect_timeout_ms, run_id=run_id, request_options=request_options
+            connect_timeout_ms=connect_timeout_ms,
+            run_id=run_id,
+            include_schema_history=include_schema_history,
+            request_options=request_options,
         )
         return _response.data
 

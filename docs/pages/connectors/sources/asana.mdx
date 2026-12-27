@@ -13,7 +13,25 @@ tags, and custom field definitions. It uses an
 This connector is in preview. It has been validated against a live Asana
 workspace with a personal access token. It targets API version `1.0`.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Asana** and select **Connect**. Fill in the settings below and create the connection.
+
+    <img className="shot" src="/images/screenshots/form-source-asana.png" alt="The Asana source connection form" />
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-asana --source-connector asana
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -30,8 +48,11 @@ Connection testing calls `GET /workspaces`. Every request goes to
 
 ## Resources
 
+
 All resources except `teams` are selected by default. Selecting a child also
 reads its parents, but only selected resources are written to the destination.
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint | Parent |
 |---|---|---|
@@ -43,6 +64,8 @@ reads its parents, but only selected resources are written to the destination.
 | `tasks` | `GET /tasks?project={project_gid}` | `projects` |
 | `tags` | `GET /workspaces/{workspace_gid}/tags` | `workspaces` |
 | `custom_fields` | `GET /workspaces/{workspace_gid}/custom_fields` | `workspaces` |
+
+</div>
 
 IDs are Asana `gid` strings. Child tables carry their parent's `workspace_gid`
 or `project_gid`. A user who belongs to several workspaces has one row per
@@ -61,21 +84,17 @@ when the token's workspaces are organizations.
 
 ### Coverage limits
 
-- **Tasks outside projects**. Tasks are read through their projects. Tasks
-  that belong to no project, such as private tasks in a user's My Tasks list,
-  are not read.
-- **Subtasks**. Subtasks are read only when they are also added to a project.
-  Reading every subtask needs a request per task and is not included.
-- **Comments and attachments**. Task stories, comments, and attachments need
-  a request per task and are not included.
-- **Portfolios and goals**. Portfolios can only be listed by owner, and goals
-  require a paid plan. Neither is included.
-- **Large organizations**. Asana notes that listing projects in a workspace may
-  time out for very large domains.
-- **Visibility**. Reads reflect what the token's user can see. Removed
-  records and records hidden by permissions are not available as deletion events.
+| | |
+| --- | --- |
+| **Tasks outside projects** | Tasks are read through their projects. Tasks that belong to no project, such as private tasks in a user's My Tasks list, are not read. |
+| **Subtasks** | Subtasks are read only when they are also added to a project. Reading every subtask needs a request per task and is not included. |
+| **Comments and attachments** | Task stories, comments, and attachments need a request per task and are not included. |
+| **Portfolios and goals** | Portfolios can only be listed by owner, and goals require a paid plan. Neither is included. |
+| **Large organizations** | Asana notes that listing projects in a workspace may time out for very large domains. |
+| **Visibility** | Reads reflect what the token's user can see. Removed records and records hidden by permissions are not available as deletion events. |
 
 ## Modes
+
 
 `tasks` supports incremental reads on `modified_at`, sent to Asana as
 `modified_since`. Asana treats assigning, renaming, completing, commenting on,
@@ -90,20 +109,21 @@ All other resources perform full reads. Use **full upsert** to refresh rows, or
 **full replace** to remove rows no longer returned. Incremental task reads do
 not detect deleted tasks. Run a periodic full replace of `tasks` to remove them.
 
-## Behavior
+## Go deeper
 
-- **Auth**. Every request sends the token as a Bearer credential.
-  Authentication and permission errors fail the read.
-- **Pagination**. Every endpoint is read 100 records at a time and follows
-  `next_page.offset` until `next_page` is null.
-- **Fields**. Each request names its fields with `opt_fields`, because Asana
-  returns compact records by default.
-- **Rate limiting**. Requests are paced at two per second with a burst of one,
-  below the 150-per-minute limit for free domains. Paid domains allow 1,500 per
-  minute. Limits apply per token and are shared with other clients using it.
-  The HTTP engine retries throttled requests and honors `Retry-After`.
-- **Parent selection**. Sections and tasks need one request per project, and
-  projects, users, tags, and custom fields need one per workspace.
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | Every request sends the token as a Bearer credential. Authentication and permission errors fail the read. |
+| **Pagination** | Every endpoint is read 100 records at a time and follows `next_page.offset` until `next_page` is null. |
+| **Fields** | Each request names its fields with `opt_fields`, because Asana returns compact records by default. |
+| **Rate limiting** | Requests are paced at two per second with a burst of one, below the 150-per-minute limit for free domains. Paid domains allow 1,500 per minute. Limits apply per token and are shared with other clients using it. The HTTP engine retries throttled requests and honors `Retry-After`. |
+| **Parent selection** | Sections and tasks need one request per project, and projects, users, tags, and custom fields need one per workspace. |
 
 See [Asana pagination](https://developers.asana.com/docs/pagination) and
 [rate limits](https://developers.asana.com/docs/rate-limits) for service limits.
+
+</Accordion>
+</AccordionGroup>

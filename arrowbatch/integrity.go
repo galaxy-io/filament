@@ -35,7 +35,24 @@ func CRC(rows arrow.RecordBatch, ops Operations) uint32 {
 }
 
 // IntegrityCRC computes the in-memory integrity checksum for b.
-func (b *Batch) IntegrityCRC() uint32 { return CRC(b.rows, b.ops) }
+func (b *Batch) IntegrityCRC() uint32 {
+	crc := CRC(b.rows, b.ops)
+	if p := b.Last.Position; p.Baseline != "" {
+		crc = crcChunk(crc, []byte(p.Baseline))
+		var seq [8]byte
+		binary.LittleEndian.PutUint64(seq[:], p.Commit)
+		crc = crcChunk(crc, seq[:])
+	}
+	for col, mask := range b.unchanged.columns {
+		if mask != nil {
+			var ordinal [8]byte
+			binary.LittleEndian.PutUint64(ordinal[:], uint64(col))
+			crc = crcChunk(crc, ordinal[:])
+			crc = crcChunk(crc, mask)
+		}
+	}
+	return crc
+}
 
 func crcArray(crc uint32, a arrow.Array) uint32 {
 	data := a.Data()

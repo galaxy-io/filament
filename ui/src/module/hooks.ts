@@ -32,7 +32,6 @@ import {
   pipelineParamsSchema,
   pipelineSearchSchema,
   pipelinesSearchSchema,
-  teamSearchSchema,
 } from "@/module/schemas";
 import type { Flow } from "@/module/types";
 
@@ -98,13 +97,6 @@ export const useFilamentLayoutSearch = () =>
     strict: false,
     structuralSharing: true,
     select: (search) => filamentLayoutSearchSchema.parse(search),
-  });
-
-export const useTeamSearch = () =>
-  useSearch({
-    strict: false,
-    structuralSharing: true,
-    select: (search) => teamSearchSchema.parse(search),
   });
 
 export const useListSearch = () =>

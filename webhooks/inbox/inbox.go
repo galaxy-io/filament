@@ -1,9 +1,9 @@
 // Package inbox stores accepted webhook deliveries in a dedicated JetStream stream.
 //
 // Each message's data is the original request body. Delivery identity travels in
-// headers. Every delivery has its own subject, derived from tenant, endpoint and
-// provider delivery ID, and the stream keeps one message per subject. A retry of
-// an accepted delivery therefore resolves to the original instead of a copy.
+// headers. The stream keeps one message per subject. Its identity contains the
+// tenant, endpoint and either the provider delivery ID or a new receipt ID
+// when deduplication is disabled.
 //
 // Deliveries carry no pipeline routing. A consumer decides where a delivery goes
 // when it reads it, so a pipeline change never strands accepted deliveries.
@@ -39,6 +39,7 @@ const (
 	hdrResource   = "Filament-Resource"
 	hdrDigest     = "Filament-Digest"
 	hdrAcceptedAt = "Filament-Accepted-At"
+	hdrNoDedup    = "Filament-No-Dedup"
 )
 
 var (
@@ -65,6 +66,7 @@ type Delivery struct {
 	Tenant             string
 	Endpoint           string
 	ProviderDeliveryID string
+	SkipDeduplication  bool
 	Resource           string
 	AcceptedAt         time.Time
 	Body               []byte
@@ -179,7 +181,8 @@ func (i *Inbox) MaxBody() int64 { return int64(i.maxMsgSize) - HeaderAllowance }
 // with no retained original remains retryable, including when the publish
 // outcome is ambiguous.
 func (i *Inbox) Accept(ctx context.Context, d Delivery) (Receipt, error) {
-	if i == nil || d.Tenant == "" || d.Endpoint == "" || d.ProviderDeliveryID == "" || d.Resource == "" {
+	if i == nil || d.Tenant == "" || d.Endpoint == "" || d.Resource == "" ||
+		(!d.SkipDeduplication && d.ProviderDeliveryID == "") {
 		return Receipt{}, ErrInvalid
 	}
 	if int64(len(d.Body)) > i.MaxBody() {
@@ -188,12 +191,15 @@ func (i *Inbox) Accept(ctx context.Context, d Delivery) (Receipt, error) {
 	d.ID = uuid.NewString()
 	d.AcceptedAt = time.Now().UTC()
 	d.Digest = digest(d.Body)
-	subject := Subject(d.Tenant, d.Endpoint, d.ProviderDeliveryID)
+	subject := Subject(d.Tenant, d.Endpoint, d.subjectID())
 	msg := &nats.Msg{Subject: subject, Data: d.Body, Header: nats.Header{}}
 	msg.Header.Set(hdrID, d.ID)
 	msg.Header.Set(hdrTenant, d.Tenant)
 	msg.Header.Set(hdrEndpoint, d.Endpoint)
 	msg.Header.Set(hdrProviderID, d.ProviderDeliveryID)
+	if d.SkipDeduplication {
+		msg.Header.Set(hdrNoDedup, "1")
+	}
 	msg.Header.Set(hdrResource, d.Resource)
 	msg.Header.Set(hdrDigest, d.Digest)
 	msg.Header.Set(hdrAcceptedAt, d.AcceptedAt.Format(time.RFC3339Nano))
@@ -210,8 +216,11 @@ func (i *Inbox) Accept(ctx context.Context, d Delivery) (Receipt, error) {
 		lookupCtx, cancel = context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 	}
-	receipt, lookupErr := i.retained(lookupCtx, d.Tenant, d.Endpoint, d.ProviderDeliveryID, d.Digest)
+	receipt, lookupErr := i.retained(lookupCtx, d.Tenant, d.Endpoint, d.subjectID(), d.Digest)
 	if lookupErr == nil || errors.Is(lookupErr, ErrConflict) {
+		if d.SkipDeduplication {
+			receipt.Duplicate = false
+		}
 		return receipt, lookupErr
 	}
 	if publishErr != nil {
@@ -229,8 +238,8 @@ func (i *Inbox) Resolve(ctx context.Context, tenant, endpoint, providerID string
 	return i.retained(ctx, tenant, endpoint, providerID, digest(body))
 }
 
-func (i *Inbox) retained(ctx context.Context, tenant, endpoint, providerID, wantDigest string) (Receipt, error) {
-	raw, err := i.stream.GetLastMsgForSubject(ctx, Subject(tenant, endpoint, providerID))
+func (i *Inbox) retained(ctx context.Context, tenant, endpoint, subjectID, wantDigest string) (Receipt, error) {
+	raw, err := i.stream.GetLastMsgForSubject(ctx, Subject(tenant, endpoint, subjectID))
 	if errors.Is(err, jetstream.ErrMsgNotFound) {
 		return Receipt{}, ErrNotFound
 	}
@@ -241,7 +250,7 @@ func (i *Inbox) retained(ctx context.Context, tenant, endpoint, providerID, want
 	if err != nil {
 		return Receipt{}, err
 	}
-	if d.Tenant != tenant || d.Endpoint != endpoint || d.ProviderDeliveryID != providerID || d.Digest != wantDigest {
+	if d.Tenant != tenant || d.Endpoint != endpoint || d.subjectID() != subjectID || d.Digest != wantDigest {
 		return Receipt{}, ErrConflict
 	}
 	return Receipt{DeliveryID: d.ID, Sequence: raw.Sequence, Duplicate: true, AcceptedAt: d.AcceptedAt}, nil
@@ -256,16 +265,26 @@ func decode(subject string, header nats.Header, body []byte) (Delivery, error) {
 	d := Delivery{
 		ID: header.Get(hdrID), Tenant: header.Get(hdrTenant), Endpoint: header.Get(hdrEndpoint),
 		ProviderDeliveryID: header.Get(hdrProviderID), Resource: header.Get(hdrResource),
-		Digest: header.Get(hdrDigest), AcceptedAt: accepted, Body: body,
+		SkipDeduplication: header.Get(hdrNoDedup) == "1",
+		Digest:            header.Get(hdrDigest), AcceptedAt: accepted, Body: body,
 	}
-	if d.ID == "" || d.Tenant == "" || d.Endpoint == "" || d.ProviderDeliveryID == "" || d.Resource == "" ||
-		subject != Subject(d.Tenant, d.Endpoint, d.ProviderDeliveryID) || d.Digest != digest(body) {
+	if d.ID == "" || d.Tenant == "" || d.Endpoint == "" || d.Resource == "" ||
+		(!d.SkipDeduplication && d.ProviderDeliveryID == "") ||
+		subject != Subject(d.Tenant, d.Endpoint, d.subjectID()) || d.Digest != digest(body) {
 		return Delivery{}, fmt.Errorf("inbox: %w: retained delivery", ErrInvalid)
 	}
 	return d, nil
 }
 
-// Subject scopes a provider ID to one tenant and endpoint without exposing
+func (d Delivery) subjectID() string {
+	if d.SkipDeduplication {
+		// Provider IDs accepted by the receiver cannot contain a colon.
+		return "receipt:" + d.ID
+	}
+	return d.ProviderDeliveryID
+}
+
+// Subject scopes a delivery identity to one tenant and endpoint without exposing
 // caller-controlled strings as NATS tokens.
 func Subject(tenant, endpoint, providerID string) string {
 	return endpointFilterPrefix(tenant, endpoint) + hashToken(providerID)

@@ -54,6 +54,14 @@ type LogDecoder[E any] interface {
 	InTransaction() bool
 }
 
+// LogReadGuard optionally extends a log read across transaction boundaries.
+// A decoder using a snapshot ahead of the log holds the cut until the log
+// covers that snapshot. EndRead releases read-local state even on failure.
+type LogReadGuard interface {
+	HoldCut() bool
+	EndRead()
+}
+
 // LogStep is what one decoded event did.
 type LogStep struct {
 	// Completed is set when the event ended a transaction the session
@@ -144,6 +152,10 @@ type LogSession[E any] struct {
 	// log, and headed that a log read reached Head.
 	idle, headed bool
 	pace         logPace
+	// await is the position a declined turn waits for the log to reach, and
+	// awaited records that a read reached it.
+	await   filament.Position
+	awaited bool
 }
 
 // logPace shares reads between turns and the log while turns are pending.
@@ -311,6 +323,7 @@ func (s *LogSession[E]) Read(ctx context.Context, out filament.StreamRecordSink,
 	if err != nil {
 		return coverage, err
 	}
+	s.awaitTurn()
 	end, err := s.readLog(ctx, out, b, yields)
 	if err != nil {
 		return coverage, err
@@ -361,6 +374,23 @@ func (s *LogSession[E]) takeOver(ctx context.Context) error {
 	return err
 }
 
+// awaitTurn ends the coming log read where a declined turn waits for the log
+// to be, if the turn names a position. Only an event the read decodes says
+// the log got there: a session that resumed reports a position its decoder
+// reads up to again.
+func (s *LogSession[E]) awaitTurn() {
+	s.await, s.awaited = filament.Position{}, false
+	a, ok := s.opts.Turn.(interface {
+		Awaiting() (filament.Position, bool)
+	})
+	if !ok {
+		return
+	}
+	if s.await, ok = a.Awaiting(); !ok {
+		s.await = filament.Position{}
+	}
+}
+
 // turn offers the read to the session's turn, if it has one.
 func (s *LogSession[E]) turn(ctx context.Context, out filament.StreamRecordSink) (filament.Coverage, bool, error) {
 	if s.opts.Turn == nil {
@@ -379,15 +409,19 @@ func (s *LogSession[E]) readLog(ctx context.Context, out filament.StreamRecordSi
 		return end, err
 	}
 	defer tracker.Close()
-	ended := func() bool { return tracker.Requested() || (yields && (s.pace.reached || s.drained())) }
-	for s.opts.Decoder.InTransaction() || !ended() {
+	ended := func() bool { return tracker.Requested() || s.awaited || (yields && (s.pace.reached || s.drained())) }
+	guard, _ := s.opts.Decoder.(LogReadGuard)
+	if guard != nil {
+		defer guard.EndRead()
+	}
+	for s.opts.Decoder.InTransaction() || (guard != nil && guard.HoldCut()) || !ended() {
 		select {
 		case <-ctx.Done():
 			return end, ctx.Err()
 		case <-tracker.Wake():
 		case <-s.hushed:
 		case <-s.done:
-			return end, s.pumpFailure()
+			return end, s.pumpFailure(ctx)
 		case event := <-s.events:
 			completed, err := s.decode(ctx, out, tracker, event)
 			if err != nil {
@@ -427,6 +461,10 @@ func (s *LogSession[E]) readThrough(step LogStep) error {
 			return err
 		}
 		s.pace.reached = s.pace.reached || passed
+		if passed, err = s.past(p, s.await); err != nil {
+			return err
+		}
+		s.awaited = s.awaited || passed
 	}
 	return nil
 }
@@ -475,7 +513,7 @@ func (s *LogSession[E]) Acknowledge(ctx context.Context, c filament.Coverage) er
 	select {
 	case s.acks <- request:
 	case <-s.done:
-		return s.pumpFailure()
+		return s.pumpFailure(ctx)
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -500,7 +538,7 @@ func (s *LogSession[E]) reply(ctx context.Context, request logAck) error {
 	case err := <-request.done:
 		return err
 	default:
-		return s.pumpFailure()
+		return s.pumpFailure(ctx)
 	}
 }
 
@@ -523,9 +561,14 @@ func (s *LogSession[E]) Close(ctx context.Context) error {
 	}
 }
 
-func (s *LogSession[E]) pumpFailure() error {
+func (s *LogSession[E]) pumpFailure(ctx context.Context) error {
 	if s.pumpErr != nil {
 		return s.pumpErr
+	}
+	// Shutdown may make both done channels ready. Preserve cancellation
+	// when the pump stopped cleanly, whichever channel the select picked.
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	return fmt.Errorf("%s: log session closed", s.opts.Name)
 }

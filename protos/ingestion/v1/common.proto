@@ -124,6 +124,8 @@ message ConfigField {
   // sibling that receives its public half. The server generates the key when
   // none is supplied.
   string public_key_field = 12;
+  // The connector guarantees edits to this field preserve stream identity.
+  bool preserves_continuity = 13;
 }
 
 // EnumOption is one ordered choice for an enum or list config field.

@@ -1,9 +1,11 @@
 package mysql
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/apache/arrow-go/v18/arrow/array"
+	"github.com/go-mysql-org/go-mysql/replication"
 
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/rowmodel"
@@ -80,5 +82,73 @@ func TestAppendBinlogRowBit(t *testing.T) {
 	}
 	if got := rows.Column(1).(*array.Binary).Value(0); string(got) != "\x0a\x05" {
 		t.Errorf("mask = %x, want 0a05", got)
+	}
+}
+
+func TestStatementKinds(t *testing.T) {
+	for query, want := range map[string]xaKind{
+		"XA START X'31',X'',1":            xaOpen,
+		"xa begin 'a'":                    xaOpen,
+		"XA END X'31',X'',1":              xaInside,
+		"XA COMMIT X'31',X'',1 ONE PHASE": xaOnePhase,
+		"XA COMMIT X'31',X'',1":           xaOutcome,
+		"XA ROLLBACK X'31',X'',1":         xaOutcome,
+		"COMMIT":                          xaNone,
+		"ALTER TABLE xa ADD c int":        xaNone,
+	} {
+		if got := xaKindOf(query); got != want {
+			t.Errorf("xaKindOf(%q) = %v, want %v", query, got, want)
+		}
+	}
+	for _, c := range []struct {
+		query, schema string
+		want          []rowless
+	}{
+		{"TRUNCATE TABLE orders", "app", []rowless{{"app", "orders", false}}},
+		{"truncate `orders`", "app", []rowless{{"app", "orders", false}}},
+		{"TRUNCATE app.orders", "admin", []rowless{{"app", "orders", false}}},
+		{"/* note */ TRUNCATE TABLE `app`.`order items`", "", []rowless{{"app", "order items", false}}},
+		{"ALTER TABLE orders DROP PARTITION p2023", "app", []rowless{{"app", "orders", true}}},
+		{"alter table `app`.`orders` truncate partition p1, p2", "admin", []rowless{{"app", "orders", true}}},
+		{"ALTER TABLE orders TRUNCATE PARTITION ALL", "app", []rowless{{"app", "orders", true}}},
+		{"ALTER TABLE orders DISCARD PARTITION p1 TABLESPACE", "app", []rowless{{"app", "orders", true}}},
+		{"ALTER TABLE orders IMPORT PARTITION p1 TABLESPACE", "app", []rowless{{"app", "orders", true}}},
+		{"ALTER TABLE orders EXCHANGE PARTITION p1 WITH TABLE archive.orders_old", "app", []rowless{{"app", "orders", true}, {"archive", "orders_old", true}}},
+		{"ALTER TABLE orders EXCHANGE PARTITION p1 WITH TABLE `staging` WITHOUT VALIDATION", "app", []rowless{{"app", "orders", true}, {"app", "staging", true}}},
+		{"TRUNCATE TABLE `app` . `a``b`", "", []rowless{{"app", "a`b", false}}},
+		{"ALTER TABLE orders DROP /* maintenance */ PARTITION p0", "app", []rowless{{"app", "orders", true}}},
+		{"ALTER TABLE orders COMMENT = 'DROP PARTITION p1'", "app", nil},
+		// Statements that keep the rows, or name a column like a partition.
+		{"DELETE FROM orders", "app", nil},
+		{"ALTER TABLE orders REORGANIZE PARTITION p1 INTO (PARTITION p1a VALUES LESS THAN (10), PARTITION p1b VALUES LESS THAN (20))", "app", nil},
+		{"ALTER TABLE orders ADD PARTITION (PARTITION p9 VALUES LESS THAN (90))", "app", nil},
+		{"ALTER TABLE orders DROP COLUMN partition_key", "app", nil},
+		{"ALTER TABLE orders DROP `partition`", "app", nil},
+		{"ALTER TABLE orders REMOVE PARTITIONING", "app", nil},
+	} {
+		if got := rowlessTables(statementTokens(c.query), c.schema); !slices.Equal(got, c.want) {
+			t.Errorf("rowlessTables(%q) = %v, want %v", c.query, got, c.want)
+		}
+	}
+}
+
+// A statement that only marks a transaction keeps the cached column lists,
+// and any other may be DDL and drops them.
+func TestStatementKeepsDecodersAcrossTransactions(t *testing.T) {
+	s := &Source{database: "app"}
+	r := &cdcRun{tracked: map[string]bool{"orders": true}, tables: map[string]*cdcTable{"orders": {dec: &rowDecoder{}}}}
+	for _, q := range []string{"BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT a", "ROLLBACK TO a"} {
+		if err := r.statement(t.Context(), s, &replication.QueryEvent{Query: []byte(q), Schema: []byte("app")}); err != nil {
+			t.Fatal(err)
+		}
+		if r.tables["orders"].dec == nil {
+			t.Fatalf("%s dropped the cached decoder", q)
+		}
+	}
+	if err := r.statement(t.Context(), s, &replication.QueryEvent{Query: []byte("ALTER TABLE orders ADD c int"), Schema: []byte("app")}); err != nil {
+		t.Fatal(err)
+	}
+	if r.tables["orders"].dec != nil {
+		t.Fatal("DDL kept the cached decoder")
 	}
 }

@@ -84,16 +84,19 @@ func (s *Store) CommitEpoch(ctx context.Context, request filament.EpochCommit) (
 	if err != nil {
 		return filament.CommittedEpoch{}, err
 	}
-	row, err := insertEpoch(ctx, q, stream, cert, data, positions)
+	evidence, err := evidenceSnapshot(ctx, q, stream, activation, cert.Receipts)
 	if err != nil {
 		return filament.CommittedEpoch{}, err
 	}
-	n, err := q.AdvanceStreamEpoch(ctx, sqlcgen.AdvanceStreamEpochParams{StreamID: stream.ID, TenantID: stream.TenantID, Epoch: cert.Ref.Epoch, PreviousEpoch: activation.LastEpoch})
+	row, err := insertEpoch(ctx, q, stream, cert, data, positions, evidence)
 	if err != nil {
 		return filament.CommittedEpoch{}, err
 	}
-	if n != 1 {
-		return filament.CommittedEpoch{}, filament.ErrEpochConflict
+	if err := saveEpochConformance(ctx, q, lease, request.Completion.Conformed()); err != nil {
+		return filament.CommittedEpoch{}, err
+	}
+	if err := advanceEpoch(ctx, q, sqlcgen.AdvanceStreamEpochParams{StreamID: stream.ID, TenantID: stream.TenantID, Epoch: cert.Ref.Epoch, PreviousEpoch: activation.LastEpoch}); err != nil {
+		return filament.CommittedEpoch{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return filament.CommittedEpoch{}, err
@@ -101,14 +104,73 @@ func (s *Store) CommitEpoch(ctx context.Context, request filament.EpochCommit) (
 	return filament.CommittedEpoch{Certificate: cert, CommittedAt: row.CommittedAt.Time}, nil
 }
 
+func advanceEpoch(ctx context.Context, q *sqlcgen.Queries, params sqlcgen.AdvanceStreamEpochParams) error {
+	n, err := q.AdvanceStreamEpoch(ctx, params)
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return filament.ErrEpochConflict
+	}
+	return nil
+}
+
+// The receipt rows are already locked and advanced by insertEpoch. Historical
+// retries return before either update, including retries after a lost reply.
+func saveEpochConformance(ctx context.Context, q *sqlcgen.Queries, lease filament.LeaseToken, counts map[string][]filament.ConformedValues) error {
+	if len(counts) == 0 {
+		return nil
+	}
+	rows, err := q.ListResources(ctx, sqlcgen.ListResourcesParams{TenantID: string(lease.Tenant), RunID: string(lease.Attempt.RunID)})
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		changes := counts[row.ResourceName]
+		if len(changes) == 0 {
+			continue
+		}
+		prior, err := filament.DecodeConformed(row.Conformance)
+		if err != nil {
+			return err
+		}
+		state := filament.ResourceState{Tenant: lease.Tenant, Run: lease.Attempt.RunID, Resource: row.ResourceName, Records: row.Records, Bytes: row.Bytes, Status: filament.RunStatus(row.Status), Error: row.Error, Conformed: prior}
+		for _, a := range changes {
+			state.AddConformed(a.Column, a.Rule, a.Action, a.Values, a.Repeated)
+		}
+		if err := upsertResource(ctx, q, state); err != nil {
+			return err
+		}
+		delete(counts, row.ResourceName)
+	}
+	if len(counts) != 0 {
+		return filament.ErrIncompleteCoverage
+	}
+	return nil
+}
+
+// evidenceSnapshot applies the certificate's receipt evidence to the snapshot
+// stored with the previous epoch and encodes the result for the new epoch row.
+func evidenceSnapshot(ctx context.Context, q *sqlcgen.Queries, stream *sqlcgen.ReplicationStream, activation *sqlcgen.GetStreamExecutionRow, receipts []filament.EpochReceipt) ([]byte, error) {
+	var previous map[string]filament.ReceiptEvidence
+	if activation.LastEpoch > 0 {
+		var err error
+		previous, err = latestEvidence(ctx, q, stream)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return json.Marshal(filament.MergeEvidence(previous, receipts))
+}
+
 // insertEpoch records the certificate, adds its totals to the run, and folds
 // its per-resource receipts into the run's resource rows, all in one
 // transaction so the counts never disagree.
-func insertEpoch(ctx context.Context, q *sqlcgen.Queries, stream *sqlcgen.ReplicationStream, cert filament.EpochCertificate, data, positions []byte) (*sqlcgen.CreateStreamEpochRow, error) {
+func insertEpoch(ctx context.Context, q *sqlcgen.Queries, stream *sqlcgen.ReplicationStream, cert filament.EpochCertificate, data, positions, evidence []byte) (*sqlcgen.CreateStreamEpochRow, error) {
 	row, err := q.CreateStreamEpoch(ctx, sqlcgen.CreateStreamEpochParams{
 		StreamID: stream.ID, TenantID: stream.TenantID,
 		Epoch: cert.Ref.Epoch, AttemptToken: cert.Ref.Attempt.Token,
-		Certificate: data, Positions: positions,
+		Certificate: data, Positions: positions, Evidence: evidence,
 		RunID: string(cert.Ref.Attempt.RunID), Records: cert.Records, Bytes: cert.Bytes,
 	})
 	if err != nil {

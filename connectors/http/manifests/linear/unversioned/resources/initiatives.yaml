@@ -1,0 +1,252 @@
+# Initiatives group projects toward company objectives.
+resources:
+  - name: initiatives
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      color: string?
+      completed_at: {path: completedAt, type: timestamptz, nullable: true}
+      content: string?
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      creator_id: {path: creator.id, type: string, nullable: true}
+      description: string?
+      document_content_id: {path: documentContent.id, type: string, nullable: true}
+      frequency_resolution: {path: frequencyResolution, type: string, nullable: true}
+      health: string?
+      health_updated_at: {path: healthUpdatedAt, type: timestamptz, nullable: true}
+      icon: string?
+      integrations_settings_id: {path: integrationsSettings.id, type: string, nullable: true}
+      label_ids: {path: labelIds, type: json, nullable: true}
+      last_update_id: {path: lastUpdate.id, type: string, nullable: true}
+      lead_team_id: {path: leadTeam.id, type: string, nullable: true}
+      name: string?
+      owner_id: {path: owner.id, type: string, nullable: true}
+      parent_initiative_id: {path: parentInitiative.id, type: string, nullable: true}
+      priority: int64?
+      priority_sort_order: {path: prioritySortOrder, type: float64, nullable: true}
+      slug_id: {path: slugId, type: string, nullable: true}
+      sort_order: {path: sortOrder, type: float64, nullable: true}
+      started_at: {path: startedAt, type: timestamptz, nullable: true}
+      status: string?
+      target_date: {path: targetDate, type: date, nullable: true}
+      target_date_resolution: {path: targetDateResolution, type: string, nullable: true}
+      trashed: bool?
+      update_reminder_frequency: {path: updateReminderFrequency, type: float64, nullable: true}
+      update_reminder_frequency_in_weeks: {path: updateReminderFrequencyInWeeks, type: float64, nullable: true}
+      update_reminders_day: {path: updateRemindersDay, type: string, nullable: true}
+      update_reminders_hour: {path: updateRemindersHour, type: float64, nullable: true}
+      updated_at: {path: updatedAt, type: timestamptz}
+      url: string?
+      visibility: string?
+      links: {path: links.nodes, type: json, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query Initiatives($first: Int!, $after: String, $updatedAfter: DateTimeOrDuration!) {
+            initiatives(first: $first, after: $after, includeArchived: true, orderBy: updatedAt, filter: { updatedAt: { gt: $updatedAfter } }) {
+              nodes {
+                id archivedAt color completedAt content createdAt creator { id } description
+                documentContent { id } frequencyResolution health healthUpdatedAt icon
+                integrationsSettings { id } labelIds lastUpdate { id } leadTeam { id } name owner { id }
+                parentInitiative { id } priority prioritySortOrder slugId sortOrder startedAt status targetDate
+                targetDateResolution trashed updateReminderFrequency updateReminderFrequencyInWeeks
+                updateRemindersDay updateRemindersHour updatedAt url visibility
+                links(first: 50) { nodes { id label url sortOrder } }
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 50
+          updatedAfter: "1970-01-01T00:00:00Z"
+    response:
+      records: $.data.initiatives.nodes
+      pagination:
+        cursor:
+          response: data.initiatives.pageInfo.endCursor
+          request: body.variables.after
+          more: data.initiatives.pageInfo.hasNextPage
+          null_terminates: true
+    incremental:
+      cursor_field: updated_at
+      start_param: variables.updatedAfter
+      inject_into: body
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: initiatives_updated_at
+      comparator: time
+  - name: initiative_updates
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      body: string?
+      comment_count: {path: commentCount, type: int64, nullable: true}
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      diff: json?
+      diff_markdown: {path: diffMarkdown, type: string, nullable: true}
+      edited_at: {path: editedAt, type: timestamptz, nullable: true}
+      health: string?
+      initiative_id: {path: initiative.id, type: string, nullable: true}
+      is_diff_hidden: {path: isDiffHidden, type: bool, nullable: true}
+      is_stale: {path: isStale, type: bool, nullable: true}
+      reaction_data: {path: reactionData, type: json, nullable: true}
+      slug_id: {path: slugId, type: string, nullable: true}
+      updated_at: {path: updatedAt, type: timestamptz}
+      url: string?
+      user_id: {path: user.id, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query InitiativeUpdates($first: Int!, $after: String, $updatedAfter: DateTimeOrDuration!) {
+            initiativeUpdates(first: $first, after: $after, includeArchived: true, orderBy: updatedAt, filter: { updatedAt: { gt: $updatedAfter } }) {
+              nodes {
+                id archivedAt body commentCount createdAt diff diffMarkdown editedAt health initiative { id }
+                isDiffHidden isStale reactionData slugId updatedAt url user { id }
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+          updatedAfter: "1970-01-01T00:00:00Z"
+    response:
+      records: $.data.initiativeUpdates.nodes
+      pagination:
+        cursor:
+          response: data.initiativeUpdates.pageInfo.endCursor
+          request: body.variables.after
+          more: data.initiativeUpdates.pageInfo.hasNextPage
+          null_terminates: true
+    incremental:
+      cursor_field: updated_at
+      start_param: variables.updatedAfter
+      inject_into: body
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: initiative_updates_updated_at
+      comparator: time
+  - name: initiative_to_projects
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      initiative_id: {path: initiative.id, type: string, nullable: true}
+      project_id: {path: project.id, type: string, nullable: true}
+      sort_order: {path: sortOrder, type: string, nullable: true}
+      updated_at: {path: updatedAt, type: timestamptz, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query InitiativeToProjects($first: Int!, $after: String) {
+            initiativeToProjects(first: $first, after: $after, includeArchived: true) {
+              nodes {
+                id archivedAt createdAt initiative { id } project { id } sortOrder updatedAt
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+    response:
+      records: $.data.initiativeToProjects.nodes
+      pagination:
+        cursor:
+          response: data.initiativeToProjects.pageInfo.endCursor
+          request: body.variables.after
+          more: data.initiativeToProjects.pageInfo.hasNextPage
+          null_terminates: true
+  - name: initiative_relations
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      initiative_id: {path: initiative.id, type: string, nullable: true}
+      related_initiative_id: {path: relatedInitiative.id, type: string, nullable: true}
+      sort_order: {path: sortOrder, type: float64, nullable: true}
+      updated_at: {path: updatedAt, type: timestamptz, nullable: true}
+      user_id: {path: user.id, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query InitiativeRelations($first: Int!, $after: String) {
+            initiativeRelations(first: $first, after: $after, includeArchived: true) {
+              nodes {
+                id archivedAt createdAt initiative { id } relatedInitiative { id } sortOrder updatedAt
+                user { id }
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+    response:
+      records: $.data.initiativeRelations.nodes
+      pagination:
+        cursor:
+          response: data.initiativeRelations.pageInfo.endCursor
+          request: body.variables.after
+          more: data.initiativeRelations.pageInfo.hasNextPage
+          null_terminates: true
+  - name: initiative_labels
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      color: string?
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      creator_id: {path: creator.id, type: string, nullable: true}
+      description: string?
+      group_type: {path: groupType, type: string, nullable: true}
+      is_group: {path: isGroup, type: bool, nullable: true}
+      last_applied_at: {path: lastAppliedAt, type: timestamptz, nullable: true}
+      name: string?
+      parent_id: {path: parent.id, type: string, nullable: true}
+      retired_by_id: {path: retiredBy.id, type: string, nullable: true}
+      updated_at: {path: updatedAt, type: timestamptz}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query InitiativeLabels($first: Int!, $after: String, $updatedAfter: DateTimeOrDuration!) {
+            initiativeLabels(first: $first, after: $after, includeArchived: true, orderBy: updatedAt, filter: { updatedAt: { gt: $updatedAfter } }) {
+              nodes {
+                id archivedAt color createdAt creator { id } description groupType isGroup lastAppliedAt name
+                parent { id } retiredBy { id } updatedAt
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+          updatedAfter: "1970-01-01T00:00:00Z"
+    response:
+      records: $.data.initiativeLabels.nodes
+      pagination:
+        cursor:
+          response: data.initiativeLabels.pageInfo.endCursor
+          request: body.variables.after
+          more: data.initiativeLabels.pageInfo.hasNextPage
+          null_terminates: true
+    incremental:
+      cursor_field: updated_at
+      start_param: variables.updatedAfter
+      inject_into: body
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: initiative_labels_updated_at
+      comparator: time

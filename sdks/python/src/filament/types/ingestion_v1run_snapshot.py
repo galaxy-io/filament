@@ -8,6 +8,7 @@ from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
 from ..core.serialization import FieldMetadata
 from .ingestion_v1run_info import IngestionV1RunInfo
 from .ingestion_v1run_resource_state import IngestionV1RunResourceState
+from .ingestion_v1schema_revision import IngestionV1SchemaRevision
 
 
 class IngestionV1RunSnapshot(UniversalBaseModel):
@@ -15,6 +16,11 @@ class IngestionV1RunSnapshot(UniversalBaseModel):
     resources: typing.Optional[typing.List[IngestionV1RunResourceState]] = None
     at_seq: typing_extensions.Annotated[
         typing.Optional[str], FieldMetadata(alias="atSeq"), pydantic.Field(alias="atSeq")
+    ] = None
+    schema_history: typing_extensions.Annotated[
+        typing.Optional[typing.List[IngestionV1SchemaRevision]],
+        FieldMetadata(alias="schemaHistory"),
+        pydantic.Field(alias="schemaHistory"),
     ] = None
 
     if IS_PYDANTIC_V2:

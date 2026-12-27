@@ -9,6 +9,8 @@ export const DOCUMENTATION_URL: string = "https://filament.getgalaxy.io";
 export const SLACK_COMMUNITY_URL: string =
   "https://join.slack.com/t/galaxy-io-community/shared_invite/zt-45qln0zg5-9CTvKVXugvh3sEhpD6KzJQ";
 
+export const ACCESS_DENIED_MESSAGE = "You don't have access to do this. Ask an admin for access.";
+
 export const LIST_SEARCH_DEBOUNCE_MS = 300;
 export const VALIDATION_DEBOUNCE_MS = 250;
 

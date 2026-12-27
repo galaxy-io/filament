@@ -19,12 +19,14 @@ type Shared interface {
 
 var (
 	_ Shared = (*PG)(nil)
+	_ Shared = (*MySQL)(nil)
 	_ Shared = (*K3s)(nil)
 )
 
 var (
 	pgShared    sharedPG
 	pgSharedCDC sharedPG
+	mysqlShared sharedMySQL
 	k3sShared   struct {
 		once    sync.Once
 		cluster *K3s
@@ -76,6 +78,33 @@ func (s *sharedPG) acquire(t testing.TB, opts ...PGOption) *PG {
 		s.pg.Wipe(t)
 	}
 	return s.pg
+}
+
+type sharedMySQL struct {
+	once sync.Once
+	mu   sync.Mutex
+	db   *MySQL
+}
+
+// SharedMySQL returns the suite-wide MySQL with row binlogs, GTIDs and table
+// names that ignore case.
+func SharedMySQL(t testing.TB) *MySQL {
+	t.Helper()
+	mysqlShared.mu.Lock()
+	t.Cleanup(mysqlShared.mu.Unlock)
+
+	fresh := false
+	mysqlShared.once.Do(func() {
+		mysqlShared.db = startMySQL(t)
+		fresh = true
+	})
+	if mysqlShared.db == nil {
+		t.Fatal("shared mysql failed to start in an earlier test")
+	}
+	if !fresh {
+		mysqlShared.db.Wipe(t)
+	}
+	return mysqlShared.db
 }
 
 // SharedK3s returns the suite-wide k3s cluster.
