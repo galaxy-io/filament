@@ -128,6 +128,10 @@ what to do next.
 - A `TRUNCATE TABLE`, a `DROP TABLE`, a `DROP DATABASE`, a
   `CREATE OR REPLACE TABLE`, or a partition statement that drops, empties,
   converts or swaps rows. MariaDB logs the statement without the rows it removes
+- Any `ALTER IGNORE TABLE`. It deletes rows that do not fit the new definition,
+  such as duplicates under a new unique key, and MariaDB logs no deletes for
+  them. The run cannot tell whether it did, so it stops even when no row was
+  lost
 - A change inside an XA transaction
 - A `ROLLBACK TO` whose savepoint the run cannot tell, in a transaction that
   also wrote a table that cannot roll back, such as a MyISAM table. Some MariaDB

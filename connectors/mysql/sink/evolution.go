@@ -75,7 +75,7 @@ func physicalSchema(fl flavor, resource string, model rowmodel.Schema, types []s
 		if !validIdentifier(f.Name) || logical == rowmodel.LogicalUnknown || (logical != f.Logical && f.Logical != rowmodel.LogicalTimestampTZ) {
 			return out, blocked(resource, fmt.Sprintf("unsupported field %q of type %q", f.Name, f.Logical))
 		}
-		if f.Logical == rowmodel.LogicalDecimal && (f.Precision < 0 || f.Precision > 65 || f.Scale < 0 || f.Scale > 30 || f.Precision == 0 && f.Scale != 0 || f.Precision > 0 && f.Scale > f.Precision) {
+		if f.Logical == rowmodel.LogicalDecimal && (f.Precision < 0 || f.Precision > 65 || f.Scale < 0 || f.Scale > fl.maxDecimalScale() || f.Precision == 0 && f.Scale != 0 || f.Precision > 0 && f.Scale > f.Precision) {
 			return out, blocked(resource, "unsupported decimal precision or scale")
 		}
 		if model.Engine == engine && f.Native != "" && normalizeType(f.Native) != typ {

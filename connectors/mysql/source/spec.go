@@ -34,7 +34,7 @@ func (s *Source) mysqlSpec() filament.ConnectorSpec {
 		DarkLogoURL:  "https://cdn.getgalaxy.io/sources/source-icon-mysql-dark.svg",
 		LightLogoURL: "https://cdn.getgalaxy.io/sources/source-icon-mysql-light.svg",
 		Version:      "2",
-		Types:        typeProfile,
+		Types:        s.flavor.typeProfile(),
 		Modes:        []filament.ReadMode{filament.ModeFull, filament.ModeIncremental, filament.ModeCDC},
 		// No ReplayRepeatable: a stream resumes from its GTID set on whichever
 		// server is primary, and after a failover the new primary may lack

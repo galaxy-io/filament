@@ -17,24 +17,22 @@ func TestColumnType(t *testing.T) {
 	tests := []struct {
 		name  string
 		field rowmodel.Field
-		same  bool
 		want  string
 	}{
-		{"bool", rowmodel.Field{Logical: rowmodel.LogicalBool}, false, "tinyint(1)"},
-		{"int16", rowmodel.Field{Logical: rowmodel.LogicalInt16}, false, "smallint"},
-		{"bounded decimal", rowmodel.Field{Logical: rowmodel.LogicalDecimal, Precision: 12, Scale: 2}, false, "decimal(12,2)"},
-		{"unbounded decimal", rowmodel.Field{Logical: rowmodel.LogicalDecimal}, false, "decimal(65,30)"},
-		{"string default", rowmodel.Field{Logical: rowmodel.LogicalString, Native: "character varying(20)"}, false, "longtext"},
-		{"same engine keeps native", rowmodel.Field{Logical: rowmodel.LogicalString, Native: "varchar(64)"}, true, "varchar(64)"},
-		{"timestamptz avoids 2038 range", rowmodel.Field{Logical: rowmodel.LogicalTimestampTZ}, false, "datetime(6)"},
-		{"json", rowmodel.Field{Logical: rowmodel.LogicalJSON}, false, "json"},
-		{"array is literal text", rowmodel.Field{Logical: rowmodel.LogicalArray, Native: "text[]"}, false, "longtext"},
-		{"uuid", rowmodel.Field{Logical: rowmodel.LogicalUUID}, false, "char(36)"},
-		{"unknown", rowmodel.Field{}, false, "longtext"},
+		{"bool", rowmodel.Field{Logical: rowmodel.LogicalBool}, "tinyint(1)"},
+		{"int16", rowmodel.Field{Logical: rowmodel.LogicalInt16}, "smallint"},
+		{"bounded decimal", rowmodel.Field{Logical: rowmodel.LogicalDecimal, Precision: 12, Scale: 2}, "decimal(12,2)"},
+		{"unbounded decimal", rowmodel.Field{Logical: rowmodel.LogicalDecimal}, "decimal(65,30)"},
+		{"string default", rowmodel.Field{Logical: rowmodel.LogicalString, Native: "character varying(20)"}, "longtext"},
+		{"timestamptz avoids 2038 range", rowmodel.Field{Logical: rowmodel.LogicalTimestampTZ}, "datetime(6)"},
+		{"json", rowmodel.Field{Logical: rowmodel.LogicalJSON}, "json"},
+		{"array is literal text", rowmodel.Field{Logical: rowmodel.LogicalArray, Native: "text[]"}, "longtext"},
+		{"uuid", rowmodel.Field{Logical: rowmodel.LogicalUUID}, "char(36)"},
+		{"unknown", rowmodel.Field{}, "longtext"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := columnType(tt.field, tt.same); got != tt.want {
+			if got := columnType(tt.field); got != tt.want {
 				t.Fatalf("columnType() = %q, want %q", got, tt.want)
 			}
 		})
@@ -108,8 +106,9 @@ func TestLoadPayload(t *testing.T) {
 }
 
 func TestMergeStatements(t *testing.T) {
-	tbl := &table{qualified: "`db`.`t`", idents: []string{"`a`", "`b`", "`v`"}, keyIdx: []int{0, 1}, convert: []bool{false, false, true}}
+	tbl := &table{qualified: "`db`.`t`", idents: []string{"`a`", "`b`", "`v`"}, keyIdx: []int{0, 1}, convert: []bool{true, true, true}}
 	fields := []rowmodel.Field{{Name: "a"}, {Name: "b"}, {Name: "v"}}
+	// The temp table loads by its own column types, not the destination's.
 	// Text columns take the live table's collation, others none.
 	collations := map[string]string{"b": "utf8mb4_bin", "v": "utf8mb4_bin"}
 	tbl.prepareMerge("t", fields, []string{"bigint", "varchar(20)", "json"}, collations)

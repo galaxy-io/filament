@@ -65,7 +65,12 @@ evolution and failure behavior are those of the
 A MariaDB source writing to the [MySQL sink](/pages/connectors/sinks/mysql)
 keeps its declarations too, except the types MySQL lacks. `uuid` becomes
 `char(36)`, `inet4` becomes `varchar(15)`, `inet6` becomes `varchar(45)`,
-`vector` becomes `longblob` and `xmltype` becomes `longtext`.
+`vector` becomes `longblob` and `xmltype` becomes `longtext`. MariaDB decimals
+hold up to 38 fraction digits and MySQL decimals up to 30, so a wider scale is
+rounded there.
+
+A destination table that already exists keeps its own column types. Text and
+UUID values from any source load into its `uuid`, `inet4` and `inet6` columns.
 
 With `schema_evolution` set to `strict` or `nullable_add`, only the canonical
 types the MySQL sink lists are supported, so a MariaDB source column declared

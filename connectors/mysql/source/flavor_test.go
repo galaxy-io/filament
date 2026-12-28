@@ -104,6 +104,21 @@ func TestExecutableCommentEnd(t *testing.T) {
 	}
 }
 
+// A key bound keeps every fraction digit its column can hold.
+func TestDecimalKeyCast(t *testing.T) {
+	for typ, want := range map[string]string{
+		"decimal(10,2)":                    "CAST(? AS DECIMAL(65,30))",
+		"decimal(65,30)":                   "CAST(? AS DECIMAL(65,30))",
+		"decimal(38,35)":                   "CAST(? AS DECIMAL(65,35))",
+		"decimal(65,38) unsigned zerofill": "CAST(? AS DECIMAL(65,38))",
+		"decimal":                          "CAST(? AS DECIMAL(65,30))",
+	} {
+		if got := castExpr(typ); got != want {
+			t.Errorf("%s = %s, want %s", typ, got, want)
+		}
+	}
+}
+
 func TestCapturedTableNameCase(t *testing.T) {
 	captured := map[string]bool{"Orders": true}
 	s := &Source{}

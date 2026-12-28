@@ -283,6 +283,28 @@ func TestMariaDBParallelKeysetHasNoGapsOrDuplicates(t *testing.T) {
 	})
 }
 
+// A page bound of a key with more fraction digits than MySQL allows is exact, so
+// no row next to one is skipped or read again.
+func TestMariaDBKeysetOnAHighScaleDecimal(t *testing.T) {
+	forEachVersion(t, func(ctx context.Context, t *testing.T, db *testcontainers.MariaDB) {
+		exec(ctx, t, db.DB, `CREATE TABLE by_decimal (id decimal(38,35) PRIMARY KEY);
+			INSERT INTO by_decimal SELECT seq * 0.00000000000000000000000000000000001 FROM seq_1_to_50`)
+		src := mysqlsource.NewMariaDB()
+		if err := src.Configure(ctx, filament.NewConfig(map[string]any{"dsn": db.DSN, "page_size": 7})); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = src.Teardown(ctx) }()
+		plan, err := src.PlanResume(ctx, []string{"by_decimal"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := extract(ctx, t, src, "by_decimal", plan, 1)
+		if len(ids) != 50 || len(slices.Compact(slices.Clone(ids))) != 50 {
+			t.Fatalf("%d rows, want 50 distinct: %v", len(ids), ids)
+		}
+	})
+}
+
 func TestMariaDBIncremental(t *testing.T) {
 	forEachVersion(t, func(ctx context.Context, t *testing.T, db *testcontainers.MariaDB) {
 		exec(ctx, t, db.DB, `CREATE TABLE events (id uuid PRIMARY KEY, updated_at datetime(6) NOT NULL);

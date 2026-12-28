@@ -13,6 +13,9 @@ import (
 // Name is the MariaDB connector's name and the engine of the schemas it reports.
 const Name = "mariadb"
 
+// MaxDecimalScale is the most fraction digits a DECIMAL declares. MySQL's is 30.
+const MaxDecimalScale = 38
+
 // ConstraintFailed is ER_CONSTRAINT_FAILED, the error of a violated CHECK.
 const ConstraintFailed = 4025
 

@@ -136,6 +136,12 @@ func TestMariaDBStatements(t *testing.T) {
 		"ALTER TABLE orders CONVERT PARTITION p1 TO TABLE p_out":                     {orders},
 		"ALTER TABLE orders CONVERT TABLE p_in TO PARTITION p2 VALUES LESS THAN (9)": {orders, {db: "app", table: "p_in", partition: true}},
 		"ALTER TABLE orders CONVERT TO CHARACTER SET utf8mb4":                        nil,
+		"ALTER TABLE orders ADD UNIQUE KEY (a)":                                      nil,
+		"ALTER IGNORE TABLE orders ADD UNIQUE KEY (a)":                               {{db: "app", table: "orders", ignored: true}},
+		"alter online ignore table if exists app.orders modify s varchar(3)":         {{db: "app", table: "orders", ignored: true}},
+		"SET STATEMENT max_statement_time=9 FOR ALTER IGNORE TABLE orders DROP b":    {{db: "app", table: "orders", ignored: true}},
+		"ALTER IGNORE TABLE orders CONVERT TABLE p_in TO PARTITION p2 DEFAULT":       {orders, {db: "app", table: "p_in", partition: true}},
+		"ALTER TABLE `ignore` ADD c int":                                             nil,
 	} {
 		got := rowlessTables(withoutSetStatement(statementTokens(query)), "app")
 		if !slices.Equal(got, want) {

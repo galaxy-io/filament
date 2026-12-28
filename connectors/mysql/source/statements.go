@@ -205,7 +205,8 @@ func droppedTables(tokens []string, schema string) []rowless {
 }
 
 // rowlessTables returns both sides of an exchange and the affected table
-// for operations that remove or replace rows without logging row images.
+// for operations that remove or replace rows without logging row images. An
+// ALTER IGNORE TABLE may, and the statement does not say whether it did.
 func rowlessTables(tokens []string, schema string) []rowless {
 	if replaced := replacedTable(tokens, schema); replaced != nil {
 		return replaced
@@ -227,7 +228,9 @@ func rowlessTables(tokens []string, schema string) []rowless {
 		return nil
 	}
 	tokens = tokens[1:]
+	ignore := false
 	for startsWith(tokens, "ONLINE") || startsWith(tokens, "IGNORE") {
+		ignore = ignore || startsWith(tokens, "IGNORE")
 		tokens = tokens[1:]
 	}
 	if !startsWith(tokens, "TABLE") {
@@ -266,6 +269,12 @@ func rowlessTables(tokens []string, schema string) []rowless {
 			}
 			return []rowless{t}
 		}
+	}
+	if ignore {
+		// Many clauses can delete rows here, not only a new unique key. A
+		// narrower type, another collation or a dropped column can make the
+		// values of an existing key equal, so none is taken as safe.
+		return []rowless{{db: t.db, table: t.table, ignored: true}}
 	}
 	return nil
 }

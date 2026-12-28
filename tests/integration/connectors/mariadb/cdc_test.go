@@ -206,6 +206,25 @@ func TestMariaDBChangeCaptureKeepsEveryType(t *testing.T) {
 	}
 }
 
+// MariaDB declares eight more fraction digits than MySQL. A copy keeps them, from
+// the snapshot and from the binlog.
+func TestMariaDBKeepsHighScaleDecimals(t *testing.T) {
+	forEachVersion(t, func(ctx context.Context, t *testing.T, db *testcontainers.MariaDB) {
+		exec(ctx, t, db.DB, `CREATE TABLE fractions (id int PRIMARY KEY, fine decimal(38,35), finest decimal(65,38));
+			INSERT INTO fractions VALUES (1, 123.45678901234567890123456789012345678, 123456789012345678901234567.12345678901234567890123456789012345678)`)
+		c := newCapture(t, db, "fractions")
+		c.run(ctx)
+		exec(ctx, t, db.DB, `INSERT INTO fractions VALUES (2, -0.00000000000000000000000000000000001, -0.00000000000000000000000000000000000001), (3, NULL, NULL)`)
+		if got := len(c.run(ctx)); got != 2 {
+			t.Fatalf("changes = %d, want 2", got)
+		}
+		c.same(ctx, "SELECT id, fine, finest FROM %s ORDER BY id", "fractions")
+		if got, want := columnTypes(ctx, t, db.RootDB, "copy", "fractions"), columnTypes(ctx, t, db.RootDB, "test", "fractions"); !slices.Equal(got, want) {
+			t.Fatalf("column types = %q, want %q", got, want)
+		}
+	})
+}
+
 // Every way MariaDB ends a group of events moves the position, so a run over
 // them reaches the server's position and returns.
 func TestMariaDBChangeCaptureReadsEveryTransactionShape(t *testing.T) {
@@ -265,6 +284,8 @@ func TestMariaDBChangeCaptureRefusesUnreadableChanges(t *testing.T) {
 			{[]string{"DROP TABLE %s", "CREATE TABLE %s (id int PRIMARY KEY, note int)"}, "was dropped"},
 			{[]string{"CREATE OR REPLACE TABLE %s (id int PRIMARY KEY)"}, "CREATE OR REPLACE TABLE"},
 			{[]string{"ALTER TABLE IF EXISTS %s DROP PARTITION p0"}, "partition statement"},
+			// A dropped duplicate leaves no delete in the binlog.
+			{[]string{"INSERT INTO %s VALUES (2, 7), (3, 7)", "ALTER TABLE %s REMOVE PARTITIONING", "ALTER IGNORE TABLE %s ADD UNIQUE KEY (note)"}, "ALTER IGNORE TABLE"},
 			{[]string{"ALTER TABLE %s /*M!100000 TRUNCATE PARTITION p0 */"}, "partition statement"},
 			{[]string{"ALTER TABLE %s CONVERT PARTITION p0 TO TABLE gone"}, "partition statement"},
 			{[]string{"XA START 'x'", "INSERT INTO %s (id) VALUES (7)", "XA END 'x'", "XA PREPARE 'x'", "XA COMMIT 'x'"}, "XA transaction"},

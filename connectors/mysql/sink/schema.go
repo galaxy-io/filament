@@ -89,8 +89,14 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 		all[i] = i
 	}
 	tbl := &table{flavor: t.flavor, model: checked, replacementPending: pending, input: as, qualified: qualified, idents: idents, resumable: resumable || mode == filament.WriteAppend, rows: newLoader(as, all), convert: make([]bool, len(types))}
-	for i, typ := range types {
-		tbl.convert[i] = loadsAsText(typ)
+	live, collations, err := t.columnTypes(ctx, resource)
+	if err != nil {
+		return fmt.Errorf("columns %s: %w", qualified, err)
+	}
+	// A table that already exists can hold a column in another type than the
+	// one picked for it, and MariaDB reports a json column as longtext.
+	for i, f := range schema.Fields {
+		tbl.convert[i] = loadsAsText(types[i]) || loadsAsText(live[f.Name])
 	}
 	for _, k := range schema.PrimaryKey {
 		for i, f := range schema.Fields {
@@ -100,10 +106,6 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 		}
 	}
 	if len(tbl.keyIdx) > 0 {
-		live, collations, err := t.columnTypes(ctx, resource)
-		if err != nil {
-			return fmt.Errorf("columns %s: %w", qualified, err)
-		}
 		tbl.prepareMerge(resource, schema.Fields, types, collations)
 		tbl.exactKeys = exactKeys(schema.Fields, tbl.keyIdx, live)
 	}
@@ -139,18 +141,19 @@ const (
 func (tbl *table) prepareMerge(resource string, fields []rowmodel.Field, types []string, collations map[string]string) {
 	tbl.mergeTemp = quoteIdent("_filament_" + resource + "_merge")
 	defs := make([]string, 0, len(tbl.idents)+2)
+	tbl.mergeConvert = make([]bool, len(tbl.idents)+2)
 	for i, id := range tbl.idents {
 		def := id + " " + types[i]
 		if c := collations[fields[i].Name]; c != "" && textType(types[i]) {
 			def += " COLLATE " + c
 		}
 		defs = append(defs, def+" NULL")
+		tbl.mergeConvert[i] = loadsAsText(types[i])
 	}
 	tbl.mask = quoteIdent(sqlfold.MaskName(fields))
 	defs = append(defs, tbl.mask+" TEXT NULL", mergeOrd+" INT NOT NULL", mergeOp+" TINYINT NOT NULL")
 	tbl.mergeTempSQL = "CREATE TEMPORARY TABLE IF NOT EXISTS " + tbl.mergeTemp + " (" + strings.Join(defs, ", ") + ")"
 	tbl.mergeIdents = append(append([]string{}, tbl.idents...), mergeOrd, mergeOp)
-	tbl.mergeConvert = append(append([]bool{}, tbl.convert...), false, false)
 
 	tbl.prepareFold()
 }
@@ -253,7 +256,7 @@ func columnDefinition(f rowmodel.Field, typ string) string {
 // The input row budget excludes retained columns. Their widths are unknown
 // here, so use LOBs for portable non-key additions to the permanent table.
 func legacyAddition(fl flavor, model rowmodel.Schema, f rowmodel.Field, def string) string {
-	if f.Length <= 0 || fl.columnTypeFrom(model.Engine, f) != columnType(f, false) || slices.Contains(model.PrimaryKey, f.Name) {
+	if _, declared := fl.columnTypeFrom(model.Engine, f); f.Length <= 0 || declared || slices.Contains(model.PrimaryKey, f.Name) {
 		return def
 	}
 	switch f.Logical {

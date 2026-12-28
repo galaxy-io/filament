@@ -377,7 +377,14 @@ func castExpr(dataType string) string {
 		}
 		return "CAST(? AS SIGNED)"
 	case "decimal", "numeric":
-		return "CAST(? AS DECIMAL(65,30))"
+		// MySQL's widest scale, or the column's own where MariaDB allows more.
+		// Rounding a key would skip or repeat the rows next to it.
+		scale := 30
+		var p, s int
+		if _, err := fmt.Sscanf(full, t+"(%d,%d)", &p, &s); err == nil {
+			scale = max(scale, s)
+		}
+		return "CAST(? AS DECIMAL(65," + strconv.Itoa(scale) + "))"
 	case "date":
 		return "CAST(? AS DATE)"
 	case "datetime", "timestamp":

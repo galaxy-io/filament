@@ -534,15 +534,17 @@ func (f flavor) errXA(table string) error {
 type rowless struct {
 	db, table string
 	// partition says a partition statement moved the rows, replaced that the
-	// table was created over, and dropped that it was removed, rather than
-	// truncated. allTables says the whole database was.
-	partition, replaced, dropped, allTables bool
+	// table was created over, dropped that it was removed, and ignored that
+	// ALTER IGNORE TABLE may have deleted some, rather than truncated.
+	// allTables says the whole database was.
+	partition, replaced, dropped, allTables, ignored bool
 }
 
-// refuseRowless fails at a TRUNCATE, DROP, replacement or partition statement
-// that removes or moves the rows of one of tables, which the binlog does not
-// carry. The binlog keeps the statement as it was written, so on a server
-// whose table names ignore case it may name the table in another case.
+// refuseRowless fails at a TRUNCATE, DROP, replacement, partition or ALTER
+// IGNORE statement that removes or moves the rows of one of tables, which the
+// binlog does not carry. The binlog keeps the statement as it was written, so
+// on a server whose table names ignore case it may name the table in another
+// case.
 func (s *Source) refuseRowless(tokens []string, schema string, tables iter.Seq[string]) error {
 	tokens = withoutSetStatement(tokens)
 	if err := s.flavor.checkStatementFormat(tokens); err != nil {
@@ -571,6 +573,9 @@ func (r rowless) err(f flavor, table string) error {
 	}
 	if r.dropped {
 		return f.errorf("%s was dropped, which the binlog logs as a statement without the rows it deleted; resync from a new position", table)
+	}
+	if r.ignored {
+		return f.errorf("%s was changed by ALTER IGNORE TABLE, which deletes the rows that do not fit and which the binlog logs as a statement without them; resync from a new position", table)
 	}
 	if r.partition {
 		return f.errorf("a partition statement moved rows of %s, which the binlog logs without the rows; resync from a new position", table)
