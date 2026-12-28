@@ -128,7 +128,7 @@ func TestKeyKindOf(t *testing.T) {
 		{"binary", "binary(16)", "", 0},
 		{"datetime", "datetime(6)", "", 0},
 	} {
-		if got := keyKindOf(c.dataType, c.columnType, c.collation); got != c.want {
+		if got := flavorMySQL.keyKindOf(c.dataType, c.columnType, c.collation); got != c.want {
 			t.Errorf("keyKindOf(%s, %s) = %d, want %d", c.columnType, c.collation, got, c.want)
 		}
 	}
@@ -148,7 +148,14 @@ func TestBaselineCursorRoundTrip(t *testing.T) {
 	if err != nil || back.ByteLimit != c.ByteLimit || back.Since != c.Since || back.Hi[0] != "199" {
 		t.Fatalf("round trip = %+v %v", back, err)
 	}
-	c.Merge = true
+	c.Since = ""
+	if g, err = c.generic(); err != nil {
+		t.Fatal(err)
+	}
+	if back, err = cursorFrom(g); err != nil || back.Since != "" {
+		t.Fatalf("cursor planned at an empty position = %+v %v", back, err)
+	}
+	c.Merge, c.Since = true, "3e11fa47-71ca-11e1-9e33-c80aa9429562:1-5"
 	if g, err = c.generic(); err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +214,7 @@ func TestPositionHoldsTheCertifiedSet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := parsePosition(at)
+	got, err := flavorMySQL.parsePosition(at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +264,7 @@ func TestUnsignCorrectsNarrowUnsignedIntegers(t *testing.T) {
 		{name: "b", dataType: "bigint", fullType: "bigint unsigned"},
 		{name: "signed", dataType: "int", fullType: "int"},
 	}
-	dec := newRowDecoder("t", cols, nil)
+	dec := newRowDecoder(flavorMySQL, "t", cols, nil)
 	rows := [][]any{
 		{int8(-56), int16(-25536), int32(-6777216), int32(-1294967296), int64(-1), int32(-5)},
 		{int8(7), int16(7), int32(7), int32(7), int64(7), nil},

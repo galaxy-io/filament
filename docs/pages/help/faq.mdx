@@ -75,7 +75,9 @@ Short answers to the questions people ask most. For error messages, see [Trouble
 
 <AccordionGroup>
   <Accordion title="Does Filament support MariaDB?">
-    The MySQL source accepts `mariadb://` URLs, but it is documented and tested for MySQL 8.0 and later.
+    Yes. Use the [MariaDB source](/pages/connectors/sources/mariadb) and
+    [MariaDB sink](/pages/connectors/sinks/mariadb), which are tested against
+    MariaDB 10.11 and 12.3. The MySQL connector is for MySQL 8.0 and later.
   </Accordion>
   <Accordion title="Does Filament need GTIDs?">
     No. With GTIDs off, Filament tracks binlog file and position.

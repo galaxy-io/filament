@@ -20,9 +20,6 @@ import (
 	"github.com/galaxy-io/filament/schema"
 )
 
-// engine is the source engine whose native type spellings this sink reuses.
-const engine = "mysql"
-
 type rowLayout struct {
 	pageSize int
 	format   string
@@ -30,9 +27,13 @@ type rowLayout struct {
 
 // Budget both the SQL row and the clustered index record. Count short
 // variable fields in full. Longer ones may spill to a 20-byte reference,
-// with a 768-byte prefix on older row formats.
-func (layout rowLayout) columnTypes(model rowmodel.Schema, sameEngine bool) []string {
+// with a 768-byte prefix on older row formats. native takes the server's
+// spelling of a source type it accepts, else every type is portable.
+func (layout rowLayout) columnTypes(fl flavor, model rowmodel.Schema, native bool) []string {
 	types := make([]string, len(model.Fields))
+	// declared marks a type taken from the source's declaration, which can have
+	// its own charset and layout. It may read the same as the portable type.
+	declared := make([]bool, len(model.Fields))
 	overhead := 16 + (len(model.Fields)+7)/8
 	left := 65535 - overhead
 	inline := min(layout.pageSize/2, 16384) - 128 - overhead
@@ -41,11 +42,13 @@ func (layout rowLayout) columnTypes(model rowmodel.Schema, sameEngine bool) []st
 		external += 768
 	}
 	for i, f := range model.Fields {
-		types[i] = columnType(f, sameEngine)
+		types[i] = columnType(f)
+		if native {
+			types[i], declared[i] = fl.columnTypeFrom(model.Engine, f)
+		}
 		width := 12
 		switch {
-		case sameEngine && f.Native != "":
-			// A native declaration can have its own charset and layout.
+		case declared[i]:
 			left = -1
 			continue
 		case strings.HasPrefix(types[i], "varchar("):
@@ -71,7 +74,7 @@ func (layout rowLayout) columnTypes(model rowmodel.Schema, sameEngine bool) []st
 		return types
 	}
 	for i, f := range model.Fields {
-		if (sameEngine && f.Native != "") || slices.Contains(model.PrimaryKey, f.Name) {
+		if declared[i] || slices.Contains(model.PrimaryKey, f.Name) {
 			continue
 		}
 		switch f.Logical {
@@ -84,12 +87,8 @@ func (layout rowLayout) columnTypes(model rowmodel.Schema, sameEngine bool) []st
 	return types
 }
 
-// columnType picks a destination column type: the source's own spelling when it
-// came from MySQL, else a portable mapping from the logical type.
-func columnType(f rowmodel.Field, sameEngine bool) string {
-	if sameEngine && f.Native != "" {
-		return f.Native
-	}
+// columnType picks the portable destination column type of a logical type.
+func columnType(f rowmodel.Field) string {
 	// Reserve the two-byte length prefix and budget four bytes per utf8mb4 character.
 	const maxInlineBytes = 65535 - 2
 	if f.Logical == rowmodel.LogicalString && f.Length > 0 && f.Length <= maxInlineBytes/4 {
@@ -191,12 +190,12 @@ func (d decimalStorage) ForField(_ string, source, live rowmodel.Field) conform.
 	return d.Decimal
 }
 
-// typeProfile is what MySQL's types hold short of the engine's: a decimal of
-// at most 65 digits and 30 fraction digits with a declared precision, no
-// float special values, and the calendar above. A TIME reaches 838:59:59,
-// in either direction from zero. Text is valid UTF-8, a JSON
+// typeProfile is what the server's types hold short of the engine's: a decimal
+// of at most 65 digits with a declared precision and the server's fraction
+// digits, no float special values, and the calendar above. A TIME reaches
+// 838:59:59, in either direction from zero. Text is valid UTF-8, a JSON
 // column parses its document and a UUID lands in a char(36).
-var typeProfile = func() conform.Profile {
+func (f flavor) typeProfile() conform.Profile {
 	calendar := conform.Temporal{
 		Min: new(time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC)),
 		Max: new(time.Date(9999, 12, 31, 23, 59, 59, 999_999_999, time.UTC)),
@@ -206,7 +205,7 @@ var typeProfile = func() conform.Profile {
 		rowmodel.LogicalInt16:       {conform.Number{}},
 		rowmodel.LogicalInt32:       {conform.Number{}},
 		rowmodel.LogicalInt64:       {conform.Number{}},
-		rowmodel.LogicalDecimal:     {decimalStorage{conform.Decimal{MaxPrecision: 65, MaxScale: 30, DefaultPrecision: 65, DefaultScale: 30}}},
+		rowmodel.LogicalDecimal:     {decimalStorage{conform.Decimal{MaxPrecision: 65, MaxScale: f.maxDecimalScale(), DefaultPrecision: 65, DefaultScale: 30}}},
 		rowmodel.LogicalFloat32:     {conform.Float{}, conform.Number{}},
 		rowmodel.LogicalFloat64:     {conform.Float{}, conform.Number{}},
 		rowmodel.LogicalDate:        {calendar, conform.Resolution{}},
@@ -220,7 +219,7 @@ var typeProfile = func() conform.Profile {
 		rowmodel.LogicalUUID:        {conform.Text{MaxBytes: 36, NUL: true}},
 		rowmodel.LogicalBytes:       {conform.Binary{}},
 	}}
-}()
+}
 
 // valueFn appends one value's LOAD DATA text.
 type valueFn func(dst []byte, col arrow.Array, i int) []byte

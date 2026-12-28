@@ -22,8 +22,11 @@ func Open(_ context.Context, resolved Resolved) (*sql.DB, error) {
 	return sql.OpenDB(connector), nil
 }
 
-// Test opens, pings, and closes a short-lived database handle.
-func Test(ctx context.Context, resolved Resolved) error {
+// Check is a test a server must pass beyond answering a ping.
+type Check func(context.Context, *sql.DB) error
+
+// Test opens, pings, checks, and closes a short-lived database handle.
+func Test(ctx context.Context, resolved Resolved, checks ...Check) error {
 	defer func() { _ = resolved.Tunnel.Close() }()
 	db, err := Open(ctx, resolved)
 	if err != nil {
@@ -32,6 +35,11 @@ func Test(ctx context.Context, resolved Resolved) error {
 	defer func() { _ = db.Close() }()
 	if err := db.PingContext(ctx); err != nil {
 		return fmt.Errorf("ping: %w", err)
+	}
+	for _, check := range checks {
+		if err := check(ctx, db); err != nil {
+			return err
+		}
 	}
 	return nil
 }

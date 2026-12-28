@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"maps"
 	"math"
 	"reflect"
@@ -26,19 +25,19 @@ import (
 var _ filament.StreamSource = (*Source)(nil)
 
 // OpenStream opens one binlog dump session that reads from the stream's
-// certified GTID set. Only servers with gtid_mode=ON are supported: a GTID set
-// names the same transactions on every server of a topology, so a stream
-// survives a failover, where a binlog file and offset would not.
+// certified GTID set. Only GTIDs are supported, so MySQL needs gtid_mode=ON: a
+// GTID set names the same transactions on every server of a topology, so a
+// stream survives a failover, where a binlog file and offset would not.
 func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (_ filament.StreamSession, result error) {
 	lifecycle, err := stream.NewSourceLifecycle(opts.Attempt, opts.CheckAuthority)
 	if err != nil {
 		return nil, err
 	}
 	if s.db == nil || len(opts.Resources) == 0 {
-		return nil, errors.New("mysql continuous: configured source and resources required")
+		return nil, s.flavor.continuousErrorf("configured source and resources required")
 	}
 	if s.snapshotMode != filament.SnapshotNone && s.snapshotMode != filament.SnapshotInitial {
-		return nil, errors.New("mysql continuous: unsupported snapshot mode")
+		return nil, s.flavor.continuousErrorf("unsupported snapshot mode")
 	}
 	if err := lifecycle.CheckAuthority(ctx); err != nil {
 		return nil, err
@@ -46,12 +45,15 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 	if err := s.checkContinuousServer(ctx, opts); err != nil {
 		return nil, err
 	}
+	if err := s.readNameCase(ctx); err != nil {
+		return nil, err
+	}
 	tracked, err := s.streamTables(ctx, opts.Resources)
 	if err != nil {
 		return nil, err
 	}
-	domain := filament.DomainKey{Domain: "mysql:" + opts.Attempt.StreamID, Incarnation: s.database}
-	positions, cursors, err := streamkit.SplitBaselineCursors(domain, BaselineCodec, opts.CommittedPositions)
+	domain := filament.DomainKey{Domain: s.flavor.name() + ":" + opts.Attempt.StreamID, Incarnation: s.database}
+	positions, cursors, err := streamkit.SplitBaselineCursors(domain, s.flavor.baselineCodec(), opts.CommittedPositions)
 	if err != nil {
 		return nil, err
 	}
@@ -85,6 +87,9 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 	// Reopen from certified progress on disconnect. The syncer can retry
 	// from before the last XID, replaying rows within this session.
 	config.DisableRetrySync = true
+	if s.flavor == flavorMariaDB {
+		config.RowsEventDecodeFunc = decodeRowsHeader
+	}
 	syncer := replication.NewBinlogSyncer(config)
 	defer func() {
 		if result != nil {
@@ -94,25 +99,25 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 	// The syncer advances the set it is given as it reads.
 	streamer, err := syncer.StartSyncGTID(start.Clone())
 	if err != nil {
-		return nil, fmt.Errorf("mysql continuous: start binlog at %q: %w", start.String(), err)
+		return nil, s.flavor.continuousErrorf("start binlog at %q: %w", start.String(), err)
 	}
-	session := &binlogSession{domain: domain, source: s, committed: start, delivered: certified, tables: tracked, baseline: work}
-	baselines := streamkit.NewBaselines(streamkit.BaselinesOptions{Domain: domain, Codec: BaselineCodec, Tables: planned, Reader: session, MembershipRevision: opts.MembershipRevision})
+	session := &binlogSession{flavor: s.flavor, domain: domain, source: s, committed: start, delivered: certified, tables: tracked, baseline: work}
+	baselines := streamkit.NewBaselines(streamkit.BaselinesOptions{Domain: domain, Codec: s.flavor.baselineCodec(), Tables: planned, Reader: session, MembershipRevision: opts.MembershipRevision})
 	sessionOpts := streamkit.LogSessionOptions[*replication.BinlogEvent]{
 		Fresh: fresh,
-		Name:  "mysql continuous", Domain: domain, Codec: GTIDCodec{},
-		Start: gtidPosition(certified), Confirmed: gtidPosition(certified),
+		Name:  s.flavor.name() + " continuous", Domain: domain, Codec: GTIDCodec{flavor: s.flavor},
+		Start: s.flavor.position(certified), Confirmed: s.flavor.position(certified),
 		Lifecycle: lifecycle, CheckAuthority: opts.CheckAuthority,
-		Transport: &binlogTransport{syncer: syncer, streamer: streamer}, Decoder: session,
+		Transport: &binlogTransport{flavor: s.flavor, syncer: syncer, streamer: streamer}, Decoder: session,
 		Activated: activated,
 		// A server sends nothing while it writes a large transaction.
-		Head: gtidPosition(head), Polled: true,
+		Head: s.flavor.position(head), Polled: true,
 		CurrentHead: func(ctx context.Context) (filament.Position, error) {
 			now, err := s.gtidExecuted(ctx)
 			if err != nil {
 				return filament.Position{}, err
 			}
-			return gtidPosition(now), nil
+			return s.flavor.position(now), nil
 		},
 		OnMembership: baselines.MembershipChanged,
 	}
@@ -152,36 +157,41 @@ func (s *Source) configurePartialTables(ctx context.Context, opts filament.Strea
 
 // checkContinuousServer rejects a server whose binlog cannot carry a stream.
 func (s *Source) checkContinuousServer(ctx context.Context, opts filament.StreamOpenOpts) error {
+	if s.flavor == flavorMariaDB {
+		return s.checkMariaDBContinuousServer(ctx)
+	}
 	var gtid, format, image, metadata string
 	if err := s.db.QueryRowContext(ctx, "SELECT @@gtid_mode, @@binlog_format, @@binlog_row_image, @@binlog_row_metadata").Scan(&gtid, &format, &image, &metadata); err != nil {
-		return fmt.Errorf("mysql continuous: read binlog settings: %w", err)
+		return s.flavor.continuousErrorf("read binlog settings: %w", err)
 	}
 	if err := s.checkRowValueOptions(ctx); err != nil {
 		return err
 	}
 	switch {
 	case !strings.EqualFold(gtid, "ON"):
-		return fmt.Errorf("mysql continuous: gtid_mode is %s, want ON", gtid)
+		return s.flavor.continuousErrorf("gtid_mode is %s, want ON", gtid)
 	case !strings.EqualFold(format, "ROW"):
-		return fmt.Errorf("mysql continuous: binlog_format is %s, want ROW", format)
+		return s.flavor.continuousErrorf("binlog_format is %s, want ROW", format)
 	case !strings.EqualFold(metadata, "FULL"):
 		// Only FULL names a change's columns, which tells a change logged
 		// before a column change from one after it.
-		return fmt.Errorf("mysql continuous: binlog_row_metadata is %s, want FULL; run SET PERSIST binlog_row_metadata = FULL, or set it in the parameter group on a managed server", metadata)
+		return s.flavor.continuousErrorf("binlog_row_metadata is %s, want FULL; run SET PERSIST binlog_row_metadata = FULL, or set it in the parameter group on a managed server", metadata)
 	}
 	if !strings.EqualFold(image, "FULL") {
 		partial := strings.EqualFold(image, "MINIMAL") || strings.EqualFold(image, "NOBLOB")
 		for _, name := range opts.Resources {
 			if !partial || !s.partialAllowed(opts, name) {
-				return fmt.Errorf("mysql continuous: binlog_row_image is %s, want FULL for %s without an initial copy and partial-update merge support", image, name)
+				return s.flavor.continuousErrorf("binlog_row_image is %s, want FULL for %s without an initial copy and partial-update merge support", image, name)
 			}
 		}
 	}
 	return nil
 }
 
+// partialAllowed reports whether a change to name may leave out columns for the
+// sink to inherit. A MariaDB stream reads whole rows only.
 func (s *Source) partialAllowed(opts filament.StreamOpenOpts, name string) bool {
-	return s.snapshotMode == filament.SnapshotInitial && opts.PartialUpdates[name] && !opts.Appends[name]
+	return s.flavor != flavorMariaDB && s.snapshotMode == filament.SnapshotInitial && opts.PartialUpdates[name] && !opts.Appends[name]
 }
 
 // streamTables loads each streamed table's decoder. Each must have a key.
@@ -189,14 +199,19 @@ func (s *Source) streamTables(ctx context.Context, resources []string) (map[stri
 	tables := make(map[string]*streamTable, len(resources))
 	for _, resource := range resources {
 		if _, exists := tables[resource]; exists {
-			return nil, errors.New("mysql continuous: duplicate resource")
+			return nil, s.flavor.continuousErrorf("duplicate resource")
 		}
 		dec, err := s.decoderFor(ctx, resource)
 		if err != nil {
-			return nil, fmt.Errorf("mysql continuous: columns of %s: %w", resource, err)
+			return nil, s.flavor.continuousErrorf("columns of %s: %w", resource, err)
+		}
+		if s.flavor == flavorMariaDB {
+			if err := s.checkCapturable(ctx, resource, dec); err != nil {
+				return nil, err
+			}
 		}
 		if len(dec.pks) == 0 {
-			return nil, fmt.Errorf("mysql continuous: %s requires a primary key", resource)
+			return nil, s.flavor.continuousErrorf("%s requires a primary key", resource)
 		}
 		tables[resource] = &streamTable{dec: dec}
 	}
@@ -217,7 +232,7 @@ const (
 // timeout passes, so a stream certified while a commit waited can restart
 // before the server lists it. A server that still lacks one after that is not
 // the server that logged it, and the stream needs a resync.
-func (s *Source) awaitExecuted(ctx context.Context, certified *gomysql.MysqlGTIDSet) error {
+func (s *Source) awaitExecuted(ctx context.Context, certified gomysql.GTIDSet) error {
 	wait := semiSyncGrace
 	var name string
 	var timeout int64
@@ -225,7 +240,7 @@ func (s *Source) awaitExecuted(ctx context.Context, certified *gomysql.MysqlGTID
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 	case err != nil:
-		return fmt.Errorf("mysql continuous: read the semi-synchronous timeout: %w", err)
+		return s.flavor.continuousErrorf("read the semi-synchronous timeout: %w", err)
 	default:
 		wait = min(time.Duration(timeout)*time.Millisecond+semiSyncGrace, maxExecutedWait)
 	}
@@ -239,7 +254,7 @@ func (s *Source) awaitExecuted(ctx context.Context, certified *gomysql.MysqlGTID
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("mysql continuous: certified position %q holds transactions the server has not executed after %s; if the server failed over, resync the stream", certified.String(), wait)
+			return s.flavor.continuousErrorf("certified position %q holds transactions the server has not executed after %s; if the server failed over, resync the stream", certified.String(), wait)
 		}
 		select {
 		case <-ctx.Done():
@@ -254,21 +269,31 @@ func (s *Source) awaitExecuted(ctx context.Context, certified *gomysql.MysqlGTID
 // the oldest of it and the sets a pending window's changes are tracked from,
 // which the certified set contains. The binlog must still hold every
 // transaction the start lacks.
-func (s *Source) resumeSet(ctx context.Context, domain filament.DomainKey, positions filament.DomainPositions, since []*gomysql.MysqlGTIDSet) (certified, start *gomysql.MysqlGTIDSet, err error) {
+func (s *Source) resumeSet(ctx context.Context, domain filament.DomainKey, positions filament.DomainPositions, since []gomysql.GTIDSet) (certified, start gomysql.GTIDSet, err error) {
 	executed, err := s.gtidExecuted(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	certified = executed.(*gomysql.MysqlGTIDSet)
+	certified = executed
 	for d, p := range positions {
 		if d != domain {
 			return nil, nil, filament.ErrPositionIncomparable
 		}
-		if certified, err = parsePosition(p); err != nil {
+		if certified, err = s.flavor.parsePosition(p); err != nil {
 			return nil, nil, err
 		}
 	}
-	if !executed.Contain(certified) {
+	switch {
+	case s.flavor == flavorMariaDB:
+		// gtid_binlog_pos holds a transaction once it is logged, so there is
+		// nothing to wait for. It holds one sequence number per domain, so one
+		// that went back has to be looked for.
+		if len(positions) > 0 {
+			if err := checkNotBehind(certified, executed); err != nil {
+				return nil, nil, err
+			}
+		}
+	case !executed.Contain(certified):
 		if err := s.awaitExecuted(ctx, certified); err != nil {
 			return nil, nil, err
 		}
@@ -276,24 +301,36 @@ func (s *Source) resumeSet(ctx context.Context, domain filament.DomainKey, posit
 	start = certified
 	for _, set := range since {
 		if !certified.Contain(set) {
-			return nil, nil, fmt.Errorf("mysql continuous: a baseline window tracks changes from %q, past the certified position", set.String())
+			return nil, nil, s.flavor.continuousErrorf("a baseline window tracks changes from %q, past the certified position", set.String())
 		}
 		if start.Contain(set) {
 			start = set
 		}
 	}
+	// A MariaDB server refuses a position whose binlog is gone as the dump
+	// starts.
+	if s.flavor != flavorMariaDB {
+		if err := s.checkRetained(ctx, start); err != nil {
+			return nil, nil, err
+		}
+	}
+	return certified, start.Clone(), nil
+}
+
+// checkRetained fails when the binlog was purged of a transaction after start.
+func (s *Source) checkRetained(ctx context.Context, start gomysql.GTIDSet) error {
 	var raw string
 	if err := s.db.QueryRowContext(ctx, "SELECT @@global.gtid_purged").Scan(&raw); err != nil {
-		return nil, nil, fmt.Errorf("mysql continuous: read gtid_purged: %w", err)
+		return s.flavor.continuousErrorf("read gtid_purged: %w", err)
 	}
-	purged, err := gomysql.ParseMysqlGTIDSet(strings.ReplaceAll(raw, "\n", ""))
+	purged, err := s.flavor.parseGTIDSet(raw)
 	if err != nil {
-		return nil, nil, fmt.Errorf("mysql continuous: parse gtid_purged %q: %w", raw, err)
+		return s.flavor.continuousErrorf("parse gtid_purged %q: %w", raw, err)
 	}
 	if !start.Contain(purged) {
-		return nil, nil, fmt.Errorf("mysql continuous: the binlog no longer holds transactions after %q; resync the stream", start.String())
+		return s.flavor.continuousErrorf("the binlog no longer holds transactions after %q; resync the stream", start.String())
 	}
-	return certified, start.Clone().(*gomysql.MysqlGTIDSet), nil
+	return nil
 }
 
 // streamTable is one streamed table's decoder and the writer its rows go to.
@@ -307,6 +344,7 @@ type streamTable struct {
 // binlogSession decodes binlog events for a streamkit.LogSession. Only the
 // session's reader calls it.
 type binlogSession struct {
+	flavor flavor
 	repair *imageWindow
 	domain filament.DomainKey
 	source *Source
@@ -314,13 +352,13 @@ type binlogSession struct {
 	// committed is every transaction read through. inflight is the GTID of the
 	// transaction being read, empty between transactions, and txn the same as
 	// a set.
-	committed *gomysql.MysqlGTIDSet
+	committed gomysql.GTIDSet
 	inflight  string
-	txn       *gomysql.MysqlGTIDSet
+	txn       gomysql.GTIDSet
 	// delivered is the certified set. A transaction in it is read again only
 	// for the keys a pending window must not land, and replaying says the
 	// one being read is.
-	delivered *gomysql.MysqlGTIDSet
+	delivered gomysql.GTIDSet
 	replaying bool
 	// xa says the transaction being read is an XA transaction's changes.
 	xa bool
@@ -329,6 +367,12 @@ type binlogSession struct {
 	out      filament.StreamRecordSink
 	seq      uint64
 	baseline *baselineWork
+	// MariaDB only. standalone says the transaction being read is one
+	// statement, and covered is a binlog position a snapshot must reach to
+	// hold every transaction read, empty until one is known.
+	standalone bool
+	covered    gomysql.Position
+	held       heldRows
 }
 
 var (
@@ -349,7 +393,7 @@ func (s *binlogSession) Decode(ctx context.Context, out filament.StreamRecordSin
 	step, err := s.decode(ctx, out, ev)
 	if err == nil && s.repair != nil && !s.InTransaction() && s.read.Name != "" && s.read.Compare(s.repair.end) >= 0 {
 		if s.repair.missing != 0 {
-			err = fmt.Errorf("mysql continuous: %d missing predecessors without corresponding deletes through %s", s.repair.missing, s.repair.end)
+			err = s.flavor.continuousErrorf("%d missing predecessors without corresponding deletes through %s", s.repair.missing, s.repair.end)
 		}
 		s.EndRead()
 	}
@@ -405,41 +449,82 @@ func (s *binlogSession) decode(ctx context.Context, out filament.StreamRecordSin
 		return step, nil
 	}
 	switch e := ev.Event.(type) {
+	case *replication.FormatDescriptionEvent:
+		s.held.format = ev.RawData
+	case *replication.MariadbGTIDEvent:
+		return step, s.beginMariaDB(ctx, e)
 	case *replication.GTIDEvent:
 		return step, s.begin(ctx, e)
 	case *replication.GtidTaggedLogEvent:
 		// A transaction a writer tagged, on MySQL 8.4.
 		return step, s.begin(ctx, &e.GTIDEvent)
+	case *replication.TableMapEvent:
+		if s.flavor == flavorMariaDB {
+			return step, s.hold(e, ev)
+		}
 	case *replication.RowsEvent:
+		if s.flavor == flavorMariaDB {
+			return step, s.hold(e.Table, ev)
+		}
 		rows, err := s.rows(ctx, ev.Header.EventType, e)
 		step.Rows = rows
 		return step, err
 	case *replication.XIDEvent:
-		at, err := s.commit(ctx)
-		step.Completed = at
-		return step, err
+		return s.deliver(ctx, step)
 	case *replication.QueryEvent:
 		return s.query(ctx, step, e)
+	case *replication.ExecuteLoadQueryEvent:
+		if !s.replaying {
+			return step, s.flavor.errStatementChange()
+		}
 	}
 	if isXAPrepare(ev) {
-		at, err := s.commit(ctx)
-		step.Completed = at
-		return step, err
+		return s.deliver(ctx, step)
 	}
 	return step, nil
+}
+
+// hold keeps an event of a streamed table. A transaction read again is only
+// wanted for a table with a pending window.
+func (s *binlogSession) hold(table *replication.TableMapEvent, ev *replication.BinlogEvent) error {
+	wanted := func(name string) bool { return !s.replaying || s.baseline.table(name) != nil }
+	return holdCaptured(s.source, &s.held, s.tables, wanted, table, ev)
+}
+
+// Release lets go of the rows of a transaction the session stopped inside.
+func (s *binlogSession) Release() { s.held.reset() }
+
+// deliver writes the rows the transaction being read held, then commits it.
+// Only MariaDB holds rows.
+func (s *binlogSession) deliver(ctx context.Context, step streamkit.LogStep) (streamkit.LogStep, error) {
+	err := s.held.replay(ctx, s.source.binlogConfig(), func(typ replication.EventType, e *replication.RowsEvent) error {
+		rows, err := s.rows(ctx, typ, e)
+		step.Rows += rows
+		return err
+	})
+	if err != nil {
+		return step, err
+	}
+	step.Completed, err = s.commit(ctx)
+	return step, err
 }
 
 func (s *binlogSession) begin(ctx context.Context, e *replication.GTIDEvent) error {
 	// The GTID names the transaction's tag, if it has one.
 	txn, err := e.GTIDNext()
 	if err != nil {
-		return fmt.Errorf("mysql continuous: gtid: %w", err)
+		return s.flavor.continuousErrorf("gtid: %w", err)
 	}
 	if s.inflight != "" {
-		return fmt.Errorf("mysql continuous: transaction %s began inside %s", txn, s.inflight)
+		return s.flavor.continuousErrorf("transaction %s began inside %s", txn, s.inflight)
 	}
-	s.inflight = txn.String()
-	s.txn = txn.(*gomysql.MysqlGTIDSet)
+	return s.start(ctx, txn.String(), txn)
+}
+
+// start reads transaction id, which is txn as a set.
+func (s *binlogSession) start(ctx context.Context, id string, txn gomysql.GTIDSet) error {
+	s.inflight = id
+	s.txn = txn
 	if s.replaying = s.delivered.Contain(s.txn); s.replaying {
 		return nil
 	}
@@ -456,6 +541,9 @@ func (s *binlogSession) begin(ctx context.Context, e *replication.GTIDEvent) err
 // its columns, and any table options after that. COMMIT ends one on a table without
 // transactions. Reject statement DML before treating DDL as its own transaction.
 func (s *binlogSession) query(ctx context.Context, step streamkit.LogStep, e *replication.QueryEvent) (streamkit.LogStep, error) {
+	if s.flavor == flavorMariaDB {
+		return s.mariadbQuery(ctx, step, e)
+	}
 	q := strings.ToUpper(strings.TrimSpace(string(e.Query)))
 	xa := xaKindOf(q)
 	tokens := statementTokens(string(e.Query))
@@ -467,7 +555,7 @@ func (s *binlogSession) query(ctx context.Context, step streamkit.LogStep, e *re
 		return step, nil
 	case q == "COMMIT", s.replaying, xa == xaOnePhase, xa == xaOutcome:
 	default:
-		if err := s.source.refuseRowless(ctx, tokens, string(e.Schema), maps.Keys(s.tables)); err != nil {
+		if err := s.source.refuseRowless(tokens, string(e.Schema), maps.Keys(s.tables)); err != nil {
 			return step, err
 		}
 		if err := s.checkLayouts(ctx); err != nil {
@@ -480,16 +568,21 @@ func (s *binlogSession) query(ctx context.Context, step streamkit.LogStep, e *re
 }
 
 // checkLayouts fails the session once a statement changed a streamed table's
-// columns. The session that follows reads them again. A statement names its
-// tables in any schema, whatever its default, so every statement is checked.
+// columns or made a baseline unsafe. A statement can name tables in any schema,
+// so every statement is checked regardless of its default database.
 func (s *binlogSession) checkLayouts(ctx context.Context) error {
+	if s.flavor == flavorMariaDB && s.baseline != nil {
+		if err := s.source.requireInnoDB(ctx, s.source.db, slices.Collect(maps.Keys(s.baseline.tables))); err != nil {
+			return err
+		}
+	}
 	for name, t := range s.tables {
 		dec, err := s.source.decoderFor(ctx, name)
 		if err != nil {
-			return fmt.Errorf("mysql continuous: columns of %s: %w", name, err)
+			return s.flavor.continuousErrorf("columns of %s: %w", name, err)
 		}
 		if !reflect.DeepEqual(dec.schema, t.dec.schema) {
-			return fmt.Errorf("mysql continuous: %s changed during the session", name)
+			return s.flavor.continuousErrorf("%s changed during the session", name)
 		}
 		// A key's collation is not in the schema, but a baseline's windows
 		// order by it, merged or not.
@@ -502,7 +595,7 @@ func (s *binlogSession) checkLayouts(ctx context.Context) error {
 			return err
 		}
 		if !slices.Equal(collations, owner.collations) {
-			return fmt.Errorf("mysql continuous: %s changed during the session", name)
+			return s.flavor.continuousErrorf("%s changed during the session", name)
 		}
 		if owner.retains {
 			continue
@@ -512,7 +605,7 @@ func (s *binlogSession) checkLayouts(ctx context.Context) error {
 			return err
 		}
 		if !slices.Equal(kinds, owner.kinds) {
-			return fmt.Errorf("mysql continuous: %s changed during the session", name)
+			return s.flavor.continuousErrorf("%s changed during the session", name)
 		}
 	}
 	return nil
@@ -522,21 +615,25 @@ func (s *binlogSession) checkLayouts(ctx context.Context) error {
 // or none for one read again.
 func (s *binlogSession) commit(ctx context.Context) (filament.Position, error) {
 	if s.inflight == "" {
-		return filament.Position{}, errors.New("mysql continuous: commit without a transaction")
+		return filament.Position{}, s.flavor.continuousErrorf("commit without a transaction")
 	}
-	at, err := s.after()
-	if err != nil {
-		return filament.Position{}, err
-	}
+	var at filament.Position
 	if !s.replaying {
+		var err error
+		if at, err = s.after(); err != nil {
+			return filament.Position{}, err
+		}
 		if err := s.out.Control(ctx, filament.Control{Kind: filament.TxnEnd, Domain: s.domain, Position: at, TxnID: s.inflight}); err != nil {
 			return filament.Position{}, err
 		}
 	}
 	if err := s.committed.Update(s.inflight); err != nil {
-		return filament.Position{}, fmt.Errorf("mysql continuous: fold %s: %w", s.inflight, err)
+		return filament.Position{}, s.flavor.continuousErrorf("fold %s: %w", s.inflight, err)
 	}
 	s.inflight, s.txn, s.xa = "", nil, false
+	if s.covered.Name != "" && s.read.Compare(s.covered) > 0 {
+		s.covered = s.read
+	}
 	if s.replaying {
 		s.replaying = false
 		return filament.Position{}, nil
@@ -550,48 +647,48 @@ func (s *binlogSession) commit(ctx context.Context) (filament.Position, error) {
 func (s *binlogSession) after() (filament.Position, error) {
 	next := s.committed.Clone()
 	if s.delivered != nil {
-		if err := next.Update(s.delivered.String()); err != nil {
-			return filament.Position{}, fmt.Errorf("mysql continuous: fold the certified set: %w", err)
+		if err := s.flavor.mergeGTIDSet(next, s.delivered); err != nil {
+			return filament.Position{}, s.flavor.continuousErrorf("fold the certified set: %w", err)
 		}
 	}
 	if err := next.Update(s.inflight); err != nil {
-		return filament.Position{}, fmt.Errorf("mysql continuous: fold %s: %w", s.inflight, err)
+		return filament.Position{}, s.flavor.continuousErrorf("fold %s: %w", s.inflight, err)
 	}
-	return gtidPosition(next), nil
+	return s.flavor.position(next), nil
 }
 
 // rows appends a rows event of a streamed table.
 func (s *binlogSession) rows(ctx context.Context, typ replication.EventType, e *replication.RowsEvent) (int, error) {
-	if string(e.Table.Schema) != s.source.database {
+	if !s.source.inDatabase(string(e.Table.Schema)) {
 		return 0, nil
 	}
-	name := string(e.Table.Table)
-	t, ok := s.tables[name]
+	name, ok := capturedName(s.source, s.tables, string(e.Table.Table))
 	if !ok {
 		return 0, nil
 	}
+	t := s.tables[name]
 	if s.inflight == "" {
-		return 0, fmt.Errorf("mysql continuous: rows of %s outside a transaction", name)
+		return 0, s.flavor.continuousErrorf("rows of %s outside a transaction", name)
 	}
 	sparse := partialImage(e)
 	if sparse && !t.partial {
-		return 0, errPartialImage(name)
+		return 0, s.source.flavor.errPartialImage(name)
 	}
 	if s.xa {
-		return 0, errXA(name)
+		return 0, s.source.flavor.errXA(name)
 	}
 	// A change without column names could be in columns the table had before
 	// a reorder, which no count tells.
 	if len(e.Table.ColumnName) == 0 {
-		return 0, fmt.Errorf("mysql continuous: a change to %s was logged without column names; set binlog_row_metadata to FULL and resync the entire stream from a new position", name)
+		return 0, s.flavor.continuousErrorf("a change to %s was logged without column names; set binlog_row_metadata to FULL and resync the entire stream from a new position", name)
 	}
 	owner := s.baseline.table(name)
 	if sparse {
 		if isPartialUpdate(typ) {
-			return 0, errPartialJSON(name)
+			return 0, s.source.flavor.errPartialJSON(name)
 		}
 		if err := prepareImages(t.dec, typ, e); err != nil {
-			return 0, fmt.Errorf("mysql continuous: %s: %w", name, err)
+			return 0, s.flavor.continuousErrorf("%s: %w", name, err)
 		}
 	}
 	if s.replaying {
@@ -605,10 +702,10 @@ func (s *binlogSession) rows(ctx context.Context, typ replication.EventType, e *
 		if !owner.retains || (!isDeleteRows(typ) && !isUpdateRows(typ) && !isPartialUpdate(typ)) {
 			return 0, nil
 		}
-		return s.namedDeletes(t, typ, e)
+		return s.namedDeletes(name, t, typ, e)
 	}
 	if loggedOther(t.dec, e) {
-		return 0, fmt.Errorf("mysql continuous: a change to %s was logged with columns %d %q, but the table has %d %q; resync the table", name, len(e.Table.ColumnType), e.Table.ColumnNameString(), len(t.dec.types), fieldNames(t.dec))
+		return 0, s.flavor.continuousErrorf("a change to %s was logged with columns %d %q, but the table has %d %q; resync the table", name, len(e.Table.ColumnType), e.Table.ColumnNameString(), len(t.dec.types), fieldNames(t.dec))
 	}
 	if isPartialUpdate(typ) {
 		return 0, s.refusePartial(owner, name, e)
@@ -643,7 +740,7 @@ func (s *binlogSession) appendRows(ctx context.Context, name string, t *streamTa
 			}
 		}
 		if err := t.dec.appendBinlogRow(w, row); err != nil {
-			return fmt.Errorf("mysql continuous: %s row: %w", name, err)
+			return s.flavor.continuousErrorf("%s row: %w", name, err)
 		}
 		s.seq++
 		return w.EndRow(rowmodel.Meta{Op: op, LSN: string(at.Value), Seq: s.seq, Unchanged: missing})
@@ -727,7 +824,7 @@ func fieldNames(dec *rowDecoder) []string {
 // namedDeletes appends deletes logged in other columns than the table has now,
 // with their key columns found by name and the rest null. An update deletes
 // the key a row moved from, as binlog_row_metadata=FULL names them.
-func (s *binlogSession) namedDeletes(t *streamTable, typ replication.EventType, e *replication.RowsEvent) (int, error) {
+func (s *binlogSession) namedDeletes(name string, t *streamTable, typ replication.EventType, e *replication.RowsEvent) (int, error) {
 	names := e.Table.ColumnNameString()
 	if len(names) != len(e.Table.ColumnType) {
 		return 0, nil
@@ -745,7 +842,7 @@ func (s *binlogSession) namedDeletes(t *streamTable, typ replication.EventType, 
 	if err != nil {
 		return 0, err
 	}
-	w, err := s.writer(string(e.Table.Table), t)
+	w, err := s.writer(name, t)
 	if err != nil {
 		return 0, err
 	}
@@ -761,7 +858,7 @@ func (s *binlogSession) namedDeletes(t *streamTable, typ replication.EventType, 
 			row[i] = logged[at]
 		}
 		if err := t.dec.appendBinlogRow(w, row); err != nil {
-			return n, fmt.Errorf("mysql continuous: %s row: %w", e.Table.Table, err)
+			return n, s.flavor.continuousErrorf("%s row: %w", e.Table.Table, err)
 		}
 		s.seq++
 		if err := w.EndRow(rowmodel.Meta{Op: rowmodel.OpDelete, LSN: string(at.Value), Seq: s.seq}); err != nil {
@@ -793,14 +890,14 @@ func namedKey(dec *rowDecoder, names []string, logged []any) string {
 // dropped like any other change it does not own.
 func (s *binlogSession) refusePartial(owner *baselineTable, name string, e *replication.RowsEvent) error {
 	if owner == nil {
-		return errPartialJSON(name)
+		return s.source.flavor.errPartialJSON(name)
 	}
 	_, err := appendChanges(owner.dec, replication.PARTIAL_UPDATE_ROWS_EVENT, e.Rows, func(op rowmodel.Operation, row []any, _ int) error {
 		owns, err := owner.owns(op, row, s.txn)
 		if err != nil || !owns {
 			return err
 		}
-		return errPartialJSON(name)
+		return s.source.flavor.errPartialJSON(name)
 	})
 	return err
 }

@@ -36,7 +36,7 @@ const gtidCursorPrefix = "gtid:"
 func (s *Source) gtidMode(ctx context.Context) (bool, error) {
 	var mode string
 	if err := s.db.QueryRowContext(ctx, "SELECT @@gtid_mode").Scan(&mode); err != nil {
-		return false, fmt.Errorf("mysql cdc: read gtid_mode: %w", err)
+		return false, s.flavor.cdcErrorf("read gtid_mode: %w", err)
 	}
 	return strings.EqualFold(mode, "ON"), nil
 }
@@ -44,12 +44,12 @@ func (s *Source) gtidMode(ctx context.Context) (bool, error) {
 // gtidExecuted reads the server's executed-transaction set — the GTID watermark.
 func (s *Source) gtidExecuted(ctx context.Context) (gomysql.GTIDSet, error) {
 	var raw string
-	if err := s.db.QueryRowContext(ctx, "SELECT @@global.gtid_executed").Scan(&raw); err != nil {
-		return nil, fmt.Errorf("mysql cdc: read gtid_executed: %w", err)
+	if err := s.db.QueryRowContext(ctx, s.flavor.executedGTIDQuery()).Scan(&raw); err != nil {
+		return nil, s.flavor.cdcErrorf("read %s: %w", s.flavor.executedGTIDVariable(), err)
 	}
-	set, err := gomysql.ParseMysqlGTIDSet(strings.ReplaceAll(raw, "\n", ""))
+	set, err := s.flavor.parseGTIDSet(raw)
 	if err != nil {
-		return nil, fmt.Errorf("mysql cdc: parse gtid_executed %q: %w", raw, err)
+		return nil, s.flavor.cdcErrorf("parse %s %q: %w", s.flavor.executedGTIDVariable(), raw, err)
 	}
 	return set, nil
 }
@@ -63,7 +63,7 @@ func (s *Source) extractChangesGTID(ctx context.Context, run *cdcRun, opts filam
 	if err != nil {
 		return err
 	}
-	start, err := oldestGTID(floors)
+	start, err := s.flavor.oldestGTID(floors)
 	if err != nil {
 		return err
 	}
@@ -72,7 +72,7 @@ func (s *Source) extractChangesGTID(ctx context.Context, run *cdcRun, opts filam
 	// the cycle cursor and the floor is exactly the set delivered to it.
 	mark := func(at gomysql.GTIDSet) func(string) (string, error) {
 		return func(resource string) (string, error) {
-			set, err := unionGTID(at, floors[resource])
+			set, err := s.flavor.unionGTID(at, floors[resource])
 			if err != nil {
 				return "", err
 			}
@@ -80,34 +80,44 @@ func (s *Source) extractChangesGTID(ctx context.Context, run *cdcRun, opts filam
 		}
 	}
 
+	cfg := s.binlogConfig()
+	if s.flavor == flavorMariaDB {
+		for _, floor := range floors {
+			if err := checkNotBehind(floor, watermark); err != nil {
+				return err
+			}
+		}
+		cfg.RowsEventDecodeFunc = decodeRowsHeader
+	}
 	if start.Contain(watermark) {
 		return run.pushStreamMarks(ctx, s, mark(start))
 	}
 
-	syncer := replication.NewBinlogSyncer(s.binlogConfig())
+	syncer := replication.NewBinlogSyncer(cfg)
 	defer syncer.Close()
 	// The syncer keeps the set it is given and advances it as it reads ahead;
 	// hand it a copy so start and the floors it aliases stay fixed.
 	streamer, err := syncer.StartSyncGTID(start.Clone())
 	if err != nil {
-		return fmt.Errorf("mysql cdc: start gtid sync at %q: %w", start.String(), err)
+		return s.flavor.cdcErrorf("start gtid sync at %q: %w", start.String(), err)
 	}
 
-	g := &gtidStream{committed: start.Clone()}
+	g := &gtidStream{flavor: s.flavor, committed: start.Clone()}
+	defer g.held.reset()
 	// A row event belongs to the in-flight transaction; it was delivered already
 	// when the resource's floor contains that transaction.
 	run.skip = func(resource string) bool {
 		floor := floors[resource]
-		return g.inflightSet != nil && floor != nil && floor.Contain(g.inflightSet)
+		return g.resent || g.inflightSet != nil && floor != nil && floor.Contain(g.inflightSet)
 	}
 
+	limited := false
 	for {
 		ev, err := streamer.GetEvent(ctx)
 		if err != nil {
-			return fmt.Errorf("mysql cdc: read event at %q: %w", g.committed.String(), err)
+			return s.flavor.cdcErrorf("read event at %q: %w", g.committed.String(), err)
 		}
 		// A compressed transaction is read whole.
-		limited := false
 		for _, ev := range binlogEvents(ev) {
 			full, err := g.apply(ctx, s, run, ev)
 			if err != nil {
@@ -126,9 +136,38 @@ func (s *Source) extractChangesGTID(ctx context.Context, run *cdcRun, opts filam
 
 // gtidStream tracks the transactions a bounded GTID cycle has delivered.
 type gtidStream struct {
+	flavor      flavor
 	committed   gomysql.GTIDSet // transactions fully delivered — the record cursor
 	inflight    string          // GTID of the transaction whose rows are streaming
 	inflightSet gomysql.GTIDSet // the same GTID as a set, for floor checks
+
+	// MariaDB only. A standalone group is one statement with no commit after
+	// it, last is the GTID folded last, and resent says the group in flight
+	// was delivered already.
+	standalone, resent bool
+	last               string
+	held               heldRows
+}
+
+// hold keeps an event of a table the transaction in flight has yet to deliver.
+func (g *gtidStream) hold(s *Source, run *cdcRun, table *replication.TableMapEvent, ev *replication.BinlogEvent) error {
+	wanted := func(name string) bool { return !run.skip(name) }
+	return holdCaptured(s, &g.held, run.tracked, wanted, table, ev)
+}
+
+// commit delivers the rows the transaction in flight held and folds it, and
+// reports a run that reached its row limit. Only MariaDB holds rows.
+func (g *gtidStream) commit(ctx context.Context, s *Source, run *cdcRun) (bool, error) {
+	limited := false
+	err := g.held.replay(ctx, s.binlogConfig(), func(typ replication.EventType, e *replication.RowsEvent) error {
+		full, err := run.pushRowsEvent(ctx, s, typ, e, gtidCursor(g.committed))
+		limited = limited || full
+		return err
+	})
+	if err != nil {
+		return false, err
+	}
+	return limited, g.fold()
 }
 
 // fold adds the in-flight transaction to the delivered set.
@@ -137,8 +176,9 @@ func (g *gtidStream) fold() error {
 		return nil
 	}
 	if err := g.committed.Update(g.inflight); err != nil {
-		return fmt.Errorf("mysql cdc: fold gtid %q: %w", g.inflight, err)
+		return g.flavor.cdcErrorf("fold gtid %q: %w", g.inflight, err)
 	}
+	g.last, g.resent = g.inflight, false
 	g.inflight, g.inflightSet = "", nil
 	return nil
 }
@@ -146,6 +186,10 @@ func (g *gtidStream) fold() error {
 // apply reads one event, and reports a run that reached its row limit.
 func (g *gtidStream) apply(ctx context.Context, s *Source, run *cdcRun, ev *replication.BinlogEvent) (bool, error) {
 	switch e := ev.Event.(type) {
+	case *replication.FormatDescriptionEvent:
+		g.held.format = ev.RawData
+	case *replication.MariadbGTIDEvent:
+		return g.beginMariaDB(ctx, s, run, e)
 	case *replication.GTIDEvent:
 		// Header of the next transaction: the previous one (if any) is fully
 		// delivered — fold it before tracking the new in-flight GTID.
@@ -154,15 +198,18 @@ func (g *gtidStream) apply(ctx context.Context, s *Source, run *cdcRun, ev *repl
 		}
 		sid, err := uuid.FromBytes(e.SID)
 		if err != nil {
-			return false, fmt.Errorf("mysql cdc: gtid sid: %w", err)
+			return false, s.flavor.cdcErrorf("gtid sid: %w", err)
 		}
 		g.inflight = fmt.Sprintf("%s:%d", sid, e.GNO)
 		if g.inflightSet, err = gomysql.ParseMysqlGTIDSet(g.inflight); err != nil {
-			return false, fmt.Errorf("mysql cdc: parse gtid %q: %w", g.inflight, err)
+			return false, s.flavor.cdcErrorf("parse gtid %q: %w", g.inflight, err)
 		}
 	case *replication.XIDEvent:
-		return false, g.fold() // transaction commit
+		return g.commit(ctx, s, run)
 	case *replication.QueryEvent:
+		if s.flavor == flavorMariaDB {
+			return g.mariadbStatement(ctx, s, run, e)
+		}
 		xa := xaKindOf(string(e.Query))
 		switch {
 		case txnControl(string(e.Query)), xa == xaOpen, xa == xaInside:
@@ -173,18 +220,29 @@ func (g *gtidStream) apply(ctx context.Context, s *Source, run *cdcRun, ev *repl
 		default:
 			// The statement is its own transaction: it is checked against the
 			// floors before it folds.
-			if err := run.statement(ctx, s, e); err != nil {
+			if err := run.statement(s, e); err != nil {
 				return false, err
 			}
 			return false, g.fold()
 		}
-		return false, run.statement(ctx, s, e)
+		return false, run.statement(s, e)
+	case *replication.ExecuteLoadQueryEvent:
+		return false, s.flavor.errStatementChange()
 	case *replication.GenericEvent:
 		if isXAPrepare(ev) {
+			// Committed while run.xa still marks the rows, which refuses them.
+			full, err := g.commit(ctx, s, run)
 			run.xa = false
-			return false, g.fold()
+			return full, err
+		}
+	case *replication.TableMapEvent:
+		if s.flavor == flavorMariaDB {
+			return false, g.hold(s, run, e, ev)
 		}
 	case *replication.RowsEvent:
+		if s.flavor == flavorMariaDB {
+			return false, g.hold(s, run, e.Table, ev)
+		}
 		// Records carry the committed-set cursor: resuming from it replays the
 		// current (uncommitted-at-cursor-time) transaction in full.
 		return run.pushRowsEvent(ctx, s, ev.Header.EventType, e, gtidCursor(g.committed))
@@ -198,7 +256,7 @@ func (g *gtidStream) apply(ctx context.Context, s *Source, run *cdcRun, ev *repl
 // bootstrap floor is visible to the snapshot opened after it; everything else is
 // replayed by the stream.
 func (s *Source) gtidBootstrap(ctx context.Context, run *cdcRun, cps map[string]filament.Checkpoint, bootstrap []string) (map[string]gomysql.GTIDSet, gomysql.GTIDSet, error) {
-	floors, err := gtidFloors(cps)
+	floors, err := s.flavor.gtidFloors(cps)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -227,7 +285,7 @@ func gtidCursor(set gomysql.GTIDSet) string { return gtidCursorPrefix + set.Stri
 
 // gtidFloors decodes each resource's checkpointed GTID cursor: the set of
 // transactions already delivered to it.
-func gtidFloors(cps map[string]filament.Checkpoint) (map[string]gomysql.GTIDSet, error) {
+func (f flavor) gtidFloors(cps map[string]filament.Checkpoint) (map[string]gomysql.GTIDSet, error) {
 	floors := make(map[string]gomysql.GTIDSet, len(cps))
 	for resource, cp := range cps {
 		if cp == nil {
@@ -235,11 +293,11 @@ func gtidFloors(cps map[string]filament.Checkpoint) (map[string]gomysql.GTIDSet,
 		}
 		cursor, _, ok := checkpoint.ParseStream(cp)
 		if !ok || !strings.HasPrefix(cursor, gtidCursorPrefix) {
-			return nil, fmt.Errorf("mysql cdc: checkpoint for %q is not a gtid cursor", resource)
+			return nil, f.cdcErrorf("checkpoint for %q is not a gtid cursor", resource)
 		}
-		set, err := gomysql.ParseMysqlGTIDSet(strings.TrimPrefix(cursor, gtidCursorPrefix))
+		set, err := f.parseGTIDSet(strings.TrimPrefix(cursor, gtidCursorPrefix))
 		if err != nil {
-			return nil, fmt.Errorf("mysql cdc: parse gtid cursor %q: %w", cursor, err)
+			return nil, f.cdcErrorf("parse gtid cursor %q: %w", cursor, err)
 		}
 		floors[resource] = set
 	}
@@ -251,7 +309,7 @@ func gtidFloors(cps map[string]filament.Checkpoint) (map[string]gomysql.GTIDSet,
 // minimum exists; re-delivering from an older set is safe, skipping is not).
 // Incomparable sets mean the checkpoints came from different streams — fail
 // rather than guess.
-func oldestGTID(floors map[string]gomysql.GTIDSet) (gomysql.GTIDSet, error) {
+func (f flavor) oldestGTID(floors map[string]gomysql.GTIDSet) (gomysql.GTIDSet, error) {
 	var minSet gomysql.GTIDSet
 	for _, set := range floors {
 		switch {
@@ -262,7 +320,7 @@ func oldestGTID(floors map[string]gomysql.GTIDSet) (gomysql.GTIDSet, error) {
 		case set.Contain(minSet):
 			// keep minSet
 		default:
-			return nil, fmt.Errorf("mysql cdc: incomparable gtid cursors %q and %q (mixed streams?)", minSet.String(), set.String())
+			return nil, f.cdcErrorf("incomparable gtid cursors %q and %q (mixed streams?)", minSet.String(), set.String())
 		}
 	}
 	return minSet, nil
@@ -271,7 +329,7 @@ func oldestGTID(floors map[string]gomysql.GTIDSet) (gomysql.GTIDSet, error) {
 // unionGTID returns the transactions in either a or b. Sets from one server
 // form a chain, so one usually contains the other and is returned as is;
 // otherwise the two are merged into a new set.
-func unionGTID(a, b gomysql.GTIDSet) (gomysql.GTIDSet, error) {
+func (f flavor) unionGTID(a, b gomysql.GTIDSet) (gomysql.GTIDSet, error) {
 	switch {
 	case b == nil || a.Contain(b):
 		return a, nil
@@ -279,8 +337,8 @@ func unionGTID(a, b gomysql.GTIDSet) (gomysql.GTIDSet, error) {
 		return b, nil
 	}
 	merged := a.Clone()
-	if err := merged.Update(b.String()); err != nil {
-		return nil, fmt.Errorf("mysql cdc: merge gtid sets %q and %q: %w", a.String(), b.String(), err)
+	if err := f.mergeGTIDSet(merged, b); err != nil {
+		return nil, f.cdcErrorf("merge gtid sets %q and %q: %w", a.String(), b.String(), err)
 	}
 	return merged, nil
 }

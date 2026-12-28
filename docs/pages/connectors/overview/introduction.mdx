@@ -20,6 +20,7 @@ A connector is a source or a sink. Sources read from a system, and sinks write t
 | [PostgreSQL](/pages/connectors/sources/postgres) | `postgres` | No | Full, incremental, CDC |
 | [Kafka](/pages/connectors/sources/kafka) | `kafka` | No | Full (bounded), continuous messages |
 | [MySQL](/pages/connectors/sources/mysql) | `mysql` | No | Full, incremental, CDC |
+| [MariaDB](/pages/connectors/sources/mariadb) | `mariadb` | No | Full, incremental, CDC |
 | [SQL Server](/pages/connectors/sources/sqlserver) | `sqlserver` | Yes | Full, incremental, CDC |
 | [Azure SQL](/pages/connectors/sources/azuresql) | `azuresql` | Yes | Full, incremental, CDC |
 | [NATS JetStream](/pages/connectors/sources/nats) | `nats` | No | Continuous retained-message consumption |
@@ -93,6 +94,7 @@ documented in
 | [ClickHouse](/pages/connectors/sinks/clickhouse) | `clickhouse` | No | MergeTree tables. Atomic replace via staging, no CDC |
 | [PostgreSQL](/pages/connectors/sinks/postgres) | `postgres` | No | Typed tables. Replace, append, upsert, and CDC merge |
 | [MySQL](/pages/connectors/sinks/mysql) | `mysql` | No | Typed tables. Same write policies as the PostgreSQL sink |
+| [MariaDB](/pages/connectors/sinks/mariadb) | `mariadb` | No | Typed tables. Same write policies as the PostgreSQL sink |
 | [SQL Server](/pages/connectors/sinks/sqlserver) | `sqlserver` | Yes | Typed tables through bulk copy. Same write policies as the PostgreSQL sink |
 | [Azure SQL](/pages/connectors/sinks/sqlserver) | `azuresql` | Yes | Typed tables through bulk copy. Same write policies as the PostgreSQL sink |
 | [NATS JetStream](/pages/connectors/sinks/nats) | `nats` | No | Acknowledged JSON messages. Bounded and continuous append |
@@ -168,6 +170,14 @@ export const CONNECTORS = [
     "preview": false,
     "note": "Full, incremental, CDC",
     "icon": "https://cdn.getgalaxy.io/sources/source-icon-mysql-light.svg"
+  },
+  {
+    "name": "MariaDB",
+    "id": "mariadb",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/mariadb",
+    "preview": false,
+    "note": "Full, incremental, CDC"
   },
   {
     "name": "SQL Server",
@@ -708,6 +718,14 @@ export const CONNECTORS = [
     "preview": false,
     "note": "Typed tables. Same write policies as the PostgreSQL sink",
     "icon": "https://cdn.getgalaxy.io/sources/source-icon-mysql-light.svg"
+  },
+  {
+    "name": "MariaDB",
+    "id": "mariadb",
+    "kind": "Sink",
+    "href": "/pages/connectors/sinks/mariadb",
+    "preview": false,
+    "note": "Typed tables. Same write policies as the PostgreSQL sink"
   },
   {
     "name": "SQL Server",

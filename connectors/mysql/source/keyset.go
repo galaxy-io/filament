@@ -377,7 +377,14 @@ func castExpr(dataType string) string {
 		}
 		return "CAST(? AS SIGNED)"
 	case "decimal", "numeric":
-		return "CAST(? AS DECIMAL(65,30))"
+		// MySQL's widest scale, or the column's own where MariaDB allows more.
+		// Rounding a key would skip or repeat the rows next to it.
+		scale := 30
+		var p, s int
+		if _, err := fmt.Sscanf(full, t+"(%d,%d)", &p, &s); err == nil {
+			scale = max(scale, s)
+		}
+		return "CAST(? AS DECIMAL(65," + strconv.Itoa(scale) + "))"
 	case "date":
 		return "CAST(? AS DATE)"
 	case "datetime", "timestamp":
@@ -487,10 +494,9 @@ func (s *Source) keyShardCount(ctx context.Context, table string) int {
 	if s.shardPages <= 0 {
 		return 1
 	}
-	const q = `
+	q := `
 SELECT COALESCE(t.DATA_LENGTH, 0) DIV COALESCE((
-	SELECT CAST(VARIABLE_VALUE AS UNSIGNED) FROM performance_schema.global_variables
-	WHERE VARIABLE_NAME = 'innodb_page_size'
+	` + s.flavor.pageSizeQuery() + `
 ), 16384)
 FROM information_schema.TABLES t
 WHERE t.TABLE_SCHEMA = ? AND t.TABLE_NAME = ?`

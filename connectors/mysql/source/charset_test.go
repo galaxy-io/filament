@@ -16,7 +16,7 @@ import (
 // returns its text columns; a nil entry is a null.
 func binlogStrings(t *testing.T, cols []column, row []any) ([]*string, error) {
 	t.Helper()
-	dec := newRowDecoder("t", cols, nil)
+	dec := newRowDecoder(flavorMySQL, "t", cols, nil)
 	c := &collect{}
 	b := arrowbatch.NewBuilder(arrowbatch.Schema(dec.schema), nil, arrowbatch.Options{MaxRows: 1}, c)
 	if err := dec.appendBinlogRow(b, row); err != nil {
@@ -136,7 +136,7 @@ func TestBinlogTextMixedColumns(t *testing.T) {
 		{name: "note", dataType: "text", fullType: "text", charset: "ascii"},
 		{name: "size", dataType: "enum", fullType: "enum('small','large')", charset: "latin1"},
 	}
-	dec := newRowDecoder("t", cols, nil)
+	dec := newRowDecoder(flavorMySQL, "t", cols, nil)
 	if dec.types[0].binlog != nil || dec.types[2].binlog != nil {
 		t.Error("int and ascii columns must not get a character-set renderer")
 	}
@@ -198,7 +198,7 @@ func TestBinlogTextInvalidBytes(t *testing.T) {
 // were read, and otherwise fails naming the column and the character set. The
 // snapshot and Schema, which never read the binlog, work for any character set.
 func TestBinlogTextUnsupportedCharset(t *testing.T) {
-	dec := newRowDecoder("t", []column{
+	dec := newRowDecoder(flavorMySQL, "t", []column{
 		{name: "id", dataType: "int", fullType: "int"},
 		{name: "label", dataType: "varchar", fullType: "varchar(8)", charset: "cp932"},
 	}, nil)

@@ -2,9 +2,6 @@ package mysql
 
 import (
 	"fmt"
-	"strings"
-
-	gomysql "github.com/go-mysql-org/go-mysql/mysql"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/streamkit"
@@ -18,35 +15,36 @@ const PositionCodec = "mysql.gtid.set"
 const BaselineCodec = "mysql.baseline"
 
 // GTIDCodec orders GTID sets by containment. Sets read from one server only
-// grow, so two positions of a stream always compare.
-type GTIDCodec struct{}
+// grow, so two positions of a stream always compare. A MariaDB set holds one
+// position per replication domain.
+type GTIDCodec struct{ flavor flavor }
 
 // Validate checks the codec version and GTID set syntax.
-func (GTIDCodec) Validate(p filament.Position) error {
-	_, err := parsePosition(p)
+func (c GTIDCodec) Validate(p filament.Position) error {
+	_, err := c.flavor.parsePosition(p)
 	return err
 }
 
 // Canonicalize returns the set as MySQL prints it, with merged intervals.
-func (GTIDCodec) Canonicalize(p filament.Position) (filament.Position, error) {
-	set, err := parsePosition(p)
+func (c GTIDCodec) Canonicalize(p filament.Position) (filament.Position, error) {
+	set, err := c.flavor.parsePosition(p)
 	if err != nil {
 		return filament.Position{}, err
 	}
-	return gtidPosition(set), nil
+	return c.flavor.position(set), nil
 }
 
 // Compare orders a set before one that contains it. Sets that each hold a
 // transaction the other lacks are incomparable.
-func (GTIDCodec) Compare(a, b filament.Position) (filament.PositionOrder, error) {
+func (c GTIDCodec) Compare(a, b filament.Position) (filament.PositionOrder, error) {
 	if a.Codec != b.Codec || a.Version != b.Version {
 		return filament.PositionIncomparable, nil
 	}
-	x, err := parsePosition(a)
+	x, err := c.flavor.parsePosition(a)
 	if err != nil {
 		return filament.PositionIncomparable, err
 	}
-	y, err := parsePosition(b)
+	y, err := c.flavor.parsePosition(b)
 	if err != nil {
 		return filament.PositionIncomparable, err
 	}
@@ -62,30 +60,12 @@ func (GTIDCodec) Compare(a, b filament.Position) (filament.PositionOrder, error)
 }
 
 // Lookup resolves the continuous stream's codecs without opening a connection.
-func (*Source) Lookup(name string, version int) (filament.PositionCodec, error) {
+func (s *Source) Lookup(name string, version int) (filament.PositionCodec, error) {
 	switch {
-	case name == PositionCodec && version == 0:
-		return GTIDCodec{}, nil
-	case name == BaselineCodec && version == 0:
-		return streamkit.BaselineCursorCodec{Name: BaselineCodec}, nil
+	case name == s.flavor.positionCodec() && version == 0:
+		return GTIDCodec{flavor: s.flavor}, nil
+	case name == s.flavor.baselineCodec() && version == 0:
+		return streamkit.BaselineCursorCodec{Name: name}, nil
 	}
 	return nil, fmt.Errorf("%w: %s v%d", streamkit.ErrUnknownCodec, name, version)
-}
-
-func parsePosition(p filament.Position) (*gomysql.MysqlGTIDSet, error) {
-	if p.Codec != PositionCodec || p.Version != 0 {
-		return nil, fmt.Errorf("mysql: unsupported position codec %s v%d", p.Codec, p.Version)
-	}
-	if err := p.Validate(); err != nil {
-		return nil, err
-	}
-	set, err := gomysql.ParseMysqlGTIDSet(strings.ReplaceAll(string(p.Value), "\n", ""))
-	if err != nil {
-		return nil, fmt.Errorf("mysql: position %q: %w", p.Value, err)
-	}
-	return set.(*gomysql.MysqlGTIDSet), nil
-}
-
-func gtidPosition(set gomysql.GTIDSet) filament.Position {
-	return filament.Position{Codec: PositionCodec, Value: []byte(set.String())}
 }

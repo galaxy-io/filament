@@ -17,24 +17,22 @@ func TestColumnType(t *testing.T) {
 	tests := []struct {
 		name  string
 		field rowmodel.Field
-		same  bool
 		want  string
 	}{
-		{"bool", rowmodel.Field{Logical: rowmodel.LogicalBool}, false, "tinyint(1)"},
-		{"int16", rowmodel.Field{Logical: rowmodel.LogicalInt16}, false, "smallint"},
-		{"bounded decimal", rowmodel.Field{Logical: rowmodel.LogicalDecimal, Precision: 12, Scale: 2}, false, "decimal(12,2)"},
-		{"unbounded decimal", rowmodel.Field{Logical: rowmodel.LogicalDecimal}, false, "decimal(65,30)"},
-		{"string default", rowmodel.Field{Logical: rowmodel.LogicalString, Native: "character varying(20)"}, false, "longtext"},
-		{"same engine keeps native", rowmodel.Field{Logical: rowmodel.LogicalString, Native: "varchar(64)"}, true, "varchar(64)"},
-		{"timestamptz avoids 2038 range", rowmodel.Field{Logical: rowmodel.LogicalTimestampTZ}, false, "datetime(6)"},
-		{"json", rowmodel.Field{Logical: rowmodel.LogicalJSON}, false, "json"},
-		{"array is literal text", rowmodel.Field{Logical: rowmodel.LogicalArray, Native: "text[]"}, false, "longtext"},
-		{"uuid", rowmodel.Field{Logical: rowmodel.LogicalUUID}, false, "char(36)"},
-		{"unknown", rowmodel.Field{}, false, "longtext"},
+		{"bool", rowmodel.Field{Logical: rowmodel.LogicalBool}, "tinyint(1)"},
+		{"int16", rowmodel.Field{Logical: rowmodel.LogicalInt16}, "smallint"},
+		{"bounded decimal", rowmodel.Field{Logical: rowmodel.LogicalDecimal, Precision: 12, Scale: 2}, "decimal(12,2)"},
+		{"unbounded decimal", rowmodel.Field{Logical: rowmodel.LogicalDecimal}, "decimal(65,30)"},
+		{"string default", rowmodel.Field{Logical: rowmodel.LogicalString, Native: "character varying(20)"}, "longtext"},
+		{"timestamptz avoids 2038 range", rowmodel.Field{Logical: rowmodel.LogicalTimestampTZ}, "datetime(6)"},
+		{"json", rowmodel.Field{Logical: rowmodel.LogicalJSON}, "json"},
+		{"array is literal text", rowmodel.Field{Logical: rowmodel.LogicalArray, Native: "text[]"}, "longtext"},
+		{"uuid", rowmodel.Field{Logical: rowmodel.LogicalUUID}, "char(36)"},
+		{"unknown", rowmodel.Field{}, "longtext"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := columnType(tt.field, tt.same); got != tt.want {
+			if got := columnType(tt.field); got != tt.want {
 				t.Fatalf("columnType() = %q, want %q", got, tt.want)
 			}
 		})
@@ -108,16 +106,17 @@ func TestLoadPayload(t *testing.T) {
 }
 
 func TestMergeStatements(t *testing.T) {
-	tbl := &table{qualified: "`db`.`t`", idents: []string{"`a`", "`b`", "`v`"}, keyIdx: []int{0, 1}, json: []bool{false, false, true}}
+	tbl := &table{qualified: "`db`.`t`", idents: []string{"`a`", "`b`", "`v`"}, keyIdx: []int{0, 1}, convert: []bool{true, true, true}}
 	fields := []rowmodel.Field{{Name: "a"}, {Name: "b"}, {Name: "v"}}
+	// The temp table loads by its own column types, not the destination's.
 	// Text columns take the live table's collation, others none.
 	collations := map[string]string{"b": "utf8mb4_bin", "v": "utf8mb4_bin"}
 	tbl.prepareMerge("t", fields, []string{"bigint", "varchar(20)", "json"}, collations)
 	if want := "CREATE TEMPORARY TABLE IF NOT EXISTS `_filament_t_merge` (`a` bigint NULL, `b` varchar(20) COLLATE utf8mb4_bin NULL, `v` json NULL, `_filament_inherit` TEXT NULL, `_filament_ord` INT NOT NULL, `_filament_op` TINYINT NOT NULL)"; tbl.mergeTempSQL != want {
 		t.Fatalf("temp DDL\n got %s\nwant %s", tbl.mergeTempSQL, want)
 	}
-	if !slices.Equal(tbl.mergeIdents, []string{"`a`", "`b`", "`v`", "`_filament_ord`", "`_filament_op`"}) || !slices.Equal(tbl.mergeJSON, []bool{false, false, true, false, false}) {
-		t.Fatalf("load columns %v %v", tbl.mergeIdents, tbl.mergeJSON)
+	if !slices.Equal(tbl.mergeIdents, []string{"`a`", "`b`", "`v`", "`_filament_ord`", "`_filament_op`"}) || !slices.Equal(tbl.mergeConvert, []bool{false, false, true, false, false}) {
+		t.Fatalf("load columns %v %v", tbl.mergeIdents, tbl.mergeConvert)
 	}
 	del := strconv.Itoa(int(rowmodel.OpDelete))
 	window := "ROW_NUMBER() OVER (PARTITION BY `a`, `b` ORDER BY `_filament_ord` DESC) AS filament_rn FROM `_filament_t_merge`) AS ranked WHERE filament_rn = 1) AS s"

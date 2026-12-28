@@ -3,10 +3,30 @@ package mysql
 import (
 	"github.com/galaxy-io/filament"
 	mysqlconnection "github.com/galaxy-io/filament/connectors/mysql/internal/connection"
+	"github.com/galaxy-io/filament/connectors/mysql/internal/mariadb"
 )
 
 // Spec describes the source's config fields, modes, and write policies.
 func (s *Source) Spec() filament.ConnectorSpec {
+	spec := s.mysqlSpec()
+	if s.flavor == flavorMariaDB {
+		asMariaDB(&spec)
+	}
+	return spec
+}
+
+// asMariaDB turns the MySQL source's spec into the MariaDB source's.
+func asMariaDB(spec *filament.ConnectorSpec) {
+	spec.Name, spec.DisplayName, spec.Version = mariadb.Name, "MariaDB", "1"
+	spec.Description = "Open source relational database, a fork of MySQL, that uses SQL to store, organize, and query application data in related tables."
+	spec.DarkLogoURL, spec.LightLogoURL = "", ""
+}
+
+func (s *Source) mysqlSpec() filament.ConnectorSpec {
+	product := "MySQL"
+	if s.flavor == flavorMariaDB {
+		product = "MariaDB"
+	}
 	return filament.ConnectorSpec{
 		Name:         "mysql",
 		DisplayName:  "MySQL",
@@ -14,7 +34,7 @@ func (s *Source) Spec() filament.ConnectorSpec {
 		DarkLogoURL:  "https://cdn.getgalaxy.io/sources/source-icon-mysql-dark.svg",
 		LightLogoURL: "https://cdn.getgalaxy.io/sources/source-icon-mysql-light.svg",
 		Version:      "2",
-		Types:        typeProfile,
+		Types:        s.flavor.typeProfile(),
 		Modes:        []filament.ReadMode{filament.ModeFull, filament.ModeIncremental, filament.ModeCDC},
 		// No ReplayRepeatable: a stream resumes from its GTID set on whichever
 		// server is primary, and after a failover the new primary may lack
@@ -29,7 +49,7 @@ func (s *Source) Spec() filament.ConnectorSpec {
 			filament.IngestionCDCAppend,
 			filament.IngestionCDCMerge,
 		),
-		Config: filament.ConfigSchema{Fields: append(mysqlconnection.Fields(s.reverseTunnelHost), []filament.ConfigField{
+		Config: filament.ConfigSchema{Fields: append(mysqlconnection.Fields(product, s.reverseTunnelHost), []filament.ConfigField{
 			{Name: "replication", Type: filament.FieldEnum, Default: string(filament.ReplicationStandard), Enum: []filament.EnumOption{
 				{Value: string(filament.ReplicationStandard), Label: "Standard"},
 				{Value: string(filament.ReplicationCDC), Label: "Change Data Capture (CDC)"},

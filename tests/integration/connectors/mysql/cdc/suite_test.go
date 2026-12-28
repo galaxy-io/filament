@@ -96,6 +96,24 @@ func TestMySQLContinuousCDCWindowByteResizeReplay(t *testing.T) {
 	cdcsuite.RunWindowResize(t, initial, resumed, 400)
 }
 
+// emptyBinlog is a server that has logged no transaction yet, as one is just
+// after GTIDs are turned on: its executed set is empty.
+type emptyBinlog struct{ mysqlAdapter }
+
+func (a emptyBinlog) CreateTable(ctx context.Context, table string, rows int) error {
+	if err := a.mysqlAdapter.CreateTable(ctx, table, rows); err != nil {
+		return err
+	}
+	_, err := a.db.RootDB.ExecContext(ctx, "RESET BINARY LOGS AND GTIDS")
+	return err
+}
+
+// The initial copy plans its windows from an empty position.
+func TestMySQLContinuousCDCStartsAtAnEmptyPosition(t *testing.T) {
+	a := emptyBinlog{mysqlAdapter{db: suiteServer(t), key: "bigint", pageSize: 2}}
+	cdcsuite.RunWindowResize(t, a, a, 200)
+}
+
 // A collated text key merges every window.
 func TestMySQLContinuousCDCSuiteCollatedKey(t *testing.T) {
 	cdcsuite.Run(t, mysqlAdapter{db: suiteServer(t), key: "varchar(20)", idOf: "LPAD(%s, 12, '0')"}, cdcsuite.Options{Rows: 600, StallUnordered: true})

@@ -8,6 +8,7 @@ import (
 	mysqldriver "github.com/go-sql-driver/mysql"
 
 	"github.com/galaxy-io/filament"
+	"github.com/galaxy-io/filament/connectors/mysql/internal/mariadb"
 	"github.com/galaxy-io/filament/internal/sinkstate"
 	"github.com/galaxy-io/filament/schema"
 )
@@ -61,6 +62,13 @@ var tableScopedWriteErrors = map[uint16]bool{
 	3819: true, // ER_CHECK_CONSTRAINT_VIOLATED
 }
 
+// tableScopedWriteError reports whether a server error or load warning is
+// confined to the table being written. MariaDB reports a violated CHECK, which
+// is also how it rejects invalid JSON, with a number of its own.
+func (f flavor) tableScopedWriteError(number uint16) bool {
+	return tableScopedWriteErrors[number] || f == flavorMariaDB && number == mariadb.ConstraintFailed
+}
+
 // loadWarning is the first warning a LOAD DATA statement left on its session.
 // LOCAL INFILE implies IGNORE, so a rejected value or row surfaces here rather
 // than as a statement error.
@@ -80,7 +88,7 @@ func (e *rowsSkipped) Error() string { return e.msg }
 
 // tableScopedWrite reports whether a failed write concerns only its table.
 // An unrecognized error is not table-scoped.
-func tableScopedWrite(err error) bool {
+func (f flavor) tableScopedWrite(err error) bool {
 	var block *schema.BlockError
 	if errors.As(err, &block) {
 		return true
@@ -91,10 +99,10 @@ func tableScopedWrite(err error) bool {
 	}
 	var warning *loadWarning
 	if errors.As(err, &warning) {
-		return tableScopedWriteErrors[warning.code]
+		return f.tableScopedWriteError(warning.code)
 	}
 	var server *mysqldriver.MySQLError
-	return errors.As(err, &server) && tableScopedWriteErrors[server.Number]
+	return errors.As(err, &server) && f.tableScopedWriteError(server.Number)
 }
 
 // settleApply records a failed Apply on an isolating session. A table-scoped
@@ -105,7 +113,7 @@ func (t *Sink) settleApply(resource string, err error) error {
 		return nil
 	}
 	var scoped *filament.ResourceError
-	if errors.As(err, &scoped) || tableScopedWrite(err) {
+	if errors.As(err, &scoped) || t.flavor.tableScopedWrite(err) {
 		return t.lifecycle.FailResource(resource, err)
 	}
 	t.lifecycle.Fail(err)

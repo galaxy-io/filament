@@ -36,6 +36,12 @@ func TestSQLPartialMerge(t *testing.T) {
 		db := testcontainers.SharedMySQL(t)
 		exercise(t, mysql.New(), map[string]any{"dsn": db.DSN, "database": db.Database}, func(q string) scanner { return db.DB.QueryRowContext(t.Context(), q) }, "")
 	})
+	for _, version := range testcontainers.MariaDBVersions {
+		t.Run("MariaDB "+version.Name, func(t *testing.T) {
+			db := testcontainers.SharedMariaDB(t, version)
+			exercise(t, mysql.NewMariaDB(), map[string]any{"dsn": db.DSN, "database": db.Database}, func(q string) scanner { return db.DB.QueryRowContext(t.Context(), q) }, "")
+		})
+	}
 	t.Run("SQLServer", func(t *testing.T) {
 		db := testcontainers.MSSQLContainer(t)
 		exercise(t, sqlserver.New(), map[string]any{"connection_method": "url", "dsn": db.DSN, "schema": "landing"}, func(q string) scanner { return db.DB.QueryRowContext(t.Context(), q) }, "landing.")
