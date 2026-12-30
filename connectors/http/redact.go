@@ -37,8 +37,9 @@ func (c *Connector) redactTransportError(err error) error {
 
 // redactText replaces each secret config value in s, raw or URL-escaped.
 func (c *Connector) redactText(s string) string {
-	var forms []string
-	for _, secret := range c.secretValues() {
+	secrets := c.secretValues()
+	forms := make([]string, 0, 4*len(secrets))
+	for _, secret := range secrets {
 		forms = append(forms, secret, url.QueryEscape(secret), url.PathEscape(secret))
 		// A JSON error body may escape quotes, backslashes or HTML characters.
 		encoded, _ := json.Marshal(secret) // marshaling a string cannot fail
