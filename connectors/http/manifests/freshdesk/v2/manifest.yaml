@@ -133,6 +133,9 @@ resources:
       checkpoint_key: contacts_updated_at
       comparator: time
       overlap_seconds: 60
+      # No updated_at ordering is requested, so a partial read must not
+      # advance the watermark past rows on pages never reached.
+      commit_on_complete: true
     fields:
       id: int64
       name: string?
@@ -175,6 +178,9 @@ resources:
       checkpoint_key: companies_updated_at
       comparator: time
       overlap_seconds: 60
+      # No updated_at ordering is requested, so a partial read must not
+      # advance the watermark past rows on pages never reached.
+      commit_on_complete: true
     fields:
       id: int64
       name: string
