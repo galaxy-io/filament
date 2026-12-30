@@ -492,6 +492,9 @@ func TestHTTPPaginationCycleErrors(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "pagination cycle") {
 				t.Fatalf("calls=%d error=%v, want pagination cycle", calls.Load(), err)
 			}
+			if !isResourceScoped(err) {
+				t.Fatalf("error=%v, want resource-scoped so isolation fails only this resource", err)
+			}
 			if calls.Load() != 2 {
 				t.Fatalf("calls=%d, want 2 (cycle must be caught on the first repeat)", calls.Load())
 			}

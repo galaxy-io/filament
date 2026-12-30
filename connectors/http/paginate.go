@@ -147,7 +147,7 @@ func (c *Connector) paginate(
 		// already errors on this in responseCursor; mirror that guard
 		// here for the paginator path.
 		if continuationRepeats(seen, state) {
-			return totalRecords, pageCount, fmt.Errorf("pagination cycle on %s: continuation token repeated", res.Name)
+			return totalRecords, pageCount, resourceScoped(fmt.Errorf("pagination cycle on %s: continuation token repeated", res.Name))
 		}
 		if repeated {
 			return totalRecords, pageCount, resourceScoped(fmt.Errorf("pagination on %s returned the same %d records as the previous page (would loop forever)", res.Name, len(records)))
