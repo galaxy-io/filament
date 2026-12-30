@@ -239,8 +239,8 @@ func TestRedactFormsOverlappingMatchesAndMarkers(t *testing.T) {
 		t.Fatalf("overlapping secrets = %q, want one masked span", got)
 	}
 	input := strings.Repeat("E", 1024)
-	if got := redactForms(input, []string{"E", "E", "E"}); got != strings.Repeat(redactedValue, 1024) {
-		t.Fatalf("short secret produced %d bytes, want %d", len(got), 1024*len(redactedValue))
+	if got := redactForms(input, []string{"E", "E", "E"}); got != redactedValue {
+		t.Fatalf("short secret produced %q, want one masked span", got)
 	}
 }
 
