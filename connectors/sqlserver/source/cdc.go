@@ -783,6 +783,12 @@ type ddlHistoryEntry struct {
 	command string
 }
 
+const cdcDDLHistoryQuery = `SELECT ddl_lsn, ddl_command
+FROM cdc.ddl_history
+WHERE source_object_id = OBJECT_ID(@p1)
+  AND object_id = OBJECT_ID(@p2)
+ORDER BY ddl_lsn`
+
 func (s *Source) prepareUncaptured(ctx context.Context, ct *cdcTable) error {
 	if len(ct.plan.uncaptured) == 0 {
 		return nil
@@ -800,10 +806,7 @@ func (s *Source) prepareUncaptured(ctx context.Context, ct *cdcTable) error {
 		return nil
 	}
 
-	rows, err := s.db.QueryContext(ctx, `SELECT ddl_lsn, ddl_command
-FROM cdc.ddl_history
-WHERE source_object_id = OBJECT_ID(@p1)
-ORDER BY ddl_lsn`, ct.t.qualified)
+	rows, err := s.db.QueryContext(ctx, cdcDDLHistoryQuery, ct.t.qualified, ct.plan.inst.ct)
 	if err != nil {
 		return fmt.Errorf("sqlserver cdc: DDL history of %s: %w", ct.t.qualified, err)
 	}

@@ -388,6 +388,30 @@ func TestAmbiguousColumnAddFailsClosed(t *testing.T) {
 	}
 }
 
+func TestDuplicateDDLHistoryRowsForCaptureInstanceFailClosed(t *testing.T) {
+	query := strings.Join(strings.Fields(cdcDDLHistoryQuery), " ")
+	wantQuery := "SELECT ddl_lsn, ddl_command FROM cdc.ddl_history WHERE source_object_id = OBJECT_ID(@p1) AND object_id = OBJECT_ID(@p2) ORDER BY ddl_lsn"
+	if query != wantQuery {
+		t.Fatalf("DDL history query = %q, want per-capture-instance filter %q", query, wantQuery)
+	}
+
+	tbl := cdcTestTable("id", "added")
+	tbl.cols[1].nullable = true
+	old := instance(t, "dbo_orders", "00000010000000000001", "id")
+	plan := readPlan{
+		inst:       &old,
+		uncaptured: []string{"added"},
+		nullBeforeAdd: nullableAddLSNs("dbo", "orders", old.start, []string{"added"}, tbl.cols, []ddlHistoryEntry{
+			{lsn: mustLSN(t, "00000020000000000001"), command: "ALTER TABLE [dbo].[orders] ADD [added] varchar(10) NULL"},
+			{lsn: mustLSN(t, "00000020000000000001"), command: "ALTER TABLE [dbo].[orders] ADD [added] varchar(10) NULL"},
+		}),
+	}
+	_, err := emitMissingTestRow(t, tbl, plan, mustLSN(t, "00000015000000000001"))
+	if err == nil || !strings.Contains(err.Error(), "the change's value for it is unknown") {
+		t.Fatalf("emit with duplicate DDL history rows = %v, want the existing unknown-value error", err)
+	}
+}
+
 func emitMissingTestRow(t *testing.T, tbl *table, plan readPlan, at lsn) (*recordingWriter, error) {
 	t.Helper()
 	w := &recordingWriter{}
