@@ -211,6 +211,39 @@ func TestRedactURLMasksEscapedSecrets(t *testing.T) {
 	}
 }
 
+func TestRedactTextJSONAlternateEscapes(t *testing.T) {
+	src := querySecretSource(t, "https://example.com")
+	for _, tc := range []struct{ secret, body string }{
+		{`sekret"&key`, `{"error":"invalid sekret\"&key"}`},
+		{`sekret/key`, `{"error":"invalid sekret\/key"}`},
+		{`sekret-key`, `{"error":"invalid \u0073ekret-key"}`},
+	} {
+		src.connector.creds["api_key"] = tc.secret
+		got := src.connector.redactText(tc.body)
+		if strings.Contains(got, "sekret") || !strings.Contains(got, redactedValue) {
+			t.Fatalf("redactText(%q) = %q, want secret masked", tc.body, got)
+		}
+	}
+}
+
+func TestRedactTextPercent20Secret(t *testing.T) {
+	src := querySecretSource(t, "https://example.com")
+	src.connector.creds["api_key"] = "secret one+two"
+	if got := src.connector.redactText("invalid secret%20one%2Btwo"); got != "invalid "+redactedValue {
+		t.Fatalf("redactText = %q, want percent-encoded secret masked", got)
+	}
+}
+
+func TestRedactFormsOverlappingMatchesAndMarkers(t *testing.T) {
+	if got := redactForms("abcdefgh", []string{"abcde", "defgh"}); got != redactedValue {
+		t.Fatalf("overlapping secrets = %q, want one masked span", got)
+	}
+	input := strings.Repeat("E", 1024)
+	if got := redactForms(input, []string{"E", "E", "E"}); got != strings.Repeat(redactedValue, 1024) {
+		t.Fatalf("short secret produced %d bytes, want %d", len(got), 1024*len(redactedValue))
+	}
+}
+
 func TestRedactTransportErrorMasksNestedTextAndKeepsChain(t *testing.T) {
 	src := querySecretSource(t, "https://example.com")
 	cause := fmt.Errorf("failed to parse Location header %q: %w", "http://x/?k=sekret-key-123%", context.DeadlineExceeded)
