@@ -466,7 +466,7 @@ func (c *Connector) doRequest(
 		case resp.StatusCode >= 500:
 			err := &statusError{status: resp.StatusCode, msg: fmt.Sprintf("%s %s HTTP %d: %s",
 				resourceName, c.redactURL(req.URL),
-				resp.StatusCode, formatHTTPErrorBody(body))}
+				resp.StatusCode, c.formatHTTPErrorBody(body))}
 			c.reportRetryExhausted(resourceName, err)
 			return resp, body, err
 		case matchesEmptyResponse(resp, body, res.Response.Empty):
@@ -474,7 +474,7 @@ func (c *Connector) doRequest(
 		case resp.StatusCode >= 400:
 			return resp, body, &statusError{status: resp.StatusCode, msg: fmt.Sprintf("%s %s HTTP %d: %s",
 				resourceName, c.redactURL(req.URL),
-				resp.StatusCode, formatHTTPErrorBody(body))}
+				resp.StatusCode, c.formatHTTPErrorBody(body))}
 		default:
 			return resp, body, nil
 		}
@@ -518,16 +518,16 @@ func (c *Connector) reportRetryExhausted(resource string, err error) {
 	})
 }
 
-func formatHTTPErrorBody(body []byte) string {
+func (c *Connector) formatHTTPErrorBody(body []byte) string {
 	var envelope struct {
 		Errors []struct {
 			Message string `json:"message"`
 		} `json:"errors"`
 	}
 	if err := json.Unmarshal(body, &envelope); err == nil && len(envelope.Errors) > 0 && envelope.Errors[0].Message != "" {
-		return errs.FormatTruncated(envelope.Errors[0].Message)
+		return errs.FormatTruncated(c.redactText(envelope.Errors[0].Message))
 	}
-	return errs.FormatTruncated(string(body))
+	return errs.FormatTruncated(c.redactText(string(body)))
 }
 
 // rateLimitDelay applies response rules; budget-reset waits remain owned by the limiter.

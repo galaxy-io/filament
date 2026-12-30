@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"net/url"
+	"sort"
 	"strings"
 )
 
@@ -35,10 +37,18 @@ func (c *Connector) redactTransportError(err error) error {
 
 // redactText replaces each secret config value in s, raw or URL-escaped.
 func (c *Connector) redactText(s string) string {
+	var forms []string
 	for _, secret := range c.secretValues() {
-		for _, form := range []string{secret, url.QueryEscape(secret), url.PathEscape(secret)} {
-			s = strings.ReplaceAll(s, form, redactedValue)
-		}
+		forms = append(forms, secret, url.QueryEscape(secret), url.PathEscape(secret))
+		// A JSON error body may escape quotes, backslashes or HTML characters.
+		encoded, _ := json.Marshal(secret) // marshaling a string cannot fail
+		forms = append(forms, string(encoded[1:len(encoded)-1]))
+	}
+	// A shorter secret may be part of a longer value or its escaped form.
+	// Replace the longer form first so no suffix of the longer secret survives.
+	sort.Slice(forms, func(i, j int) bool { return len(forms[i]) > len(forms[j]) })
+	for _, form := range forms {
+		s = strings.ReplaceAll(s, form, redactedValue)
 	}
 	return s
 }

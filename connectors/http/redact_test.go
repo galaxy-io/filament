@@ -77,6 +77,95 @@ func TestHTTPErrorRedactsSecretQueryParams(t *testing.T) {
 	}
 }
 
+func TestHTTPErrorRedactsSecretInResponseBody(t *testing.T) {
+	for _, tc := range []struct{ name, body string }{
+		{"JSON message", `{"errors":[{"message":"invalid api_key sekret-key-123"}]}`},
+		{"plain text", `invalid api_key sekret-key-123`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer api.Close()
+			src := querySecretSource(t, api.URL)
+			var sink collectSink
+			err := src.Extract(context.Background(), &sink, filament.ExtractOpts{Resources: []string{"items"}, Parallelism: 1})
+			if err == nil || strings.Contains(err.Error(), "sekret-key-123") || !strings.Contains(err.Error(), "REDACTED") {
+				t.Fatalf("response error = %v, want secret redacted", err)
+			}
+		})
+	}
+}
+
+func TestHTTPErrorRedactsOverlappingSecrets(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte("invalid api_key sekret-key-123"))
+	}))
+	defer api.Close()
+
+	manifest := strings.Replace(querySecretManifest, "%BASE%", api.URL, 1)
+	manifest = strings.Replace(manifest, "  region: {type: string}", "  short_key: {type: secret}\n  region: {type: string}", 1)
+	src := NewManifest([]byte(manifest))
+	if err := src.Configure(t.Context(), filament.NewConfig(map[string]any{
+		"api_key": "sekret-key-123", "short_key": "sekret", "region": "us-east",
+	})); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = src.Teardown(t.Context()) }()
+	// Secret config values come from a map, whose iteration order can vary.
+	for range 20 {
+		var sink collectSink
+		err := src.Extract(t.Context(), &sink, filament.ExtractOpts{Resources: []string{"items"}, Parallelism: 1})
+		if err == nil || strings.Contains(err.Error(), "-key-123") || !strings.Contains(err.Error(), "REDACTED") {
+			t.Fatalf("response error = %v, want complete secret redaction", err)
+		}
+	}
+}
+
+func TestHTTPErrorRedactsJSONEscapedSecret(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"invalid sekret\"key"}`))
+	}))
+	defer api.Close()
+
+	src := NewManifest([]byte(strings.Replace(querySecretManifest, "%BASE%", api.URL, 1)))
+	if err := src.Configure(t.Context(), filament.NewConfig(map[string]any{
+		"api_key": `sekret"key`, "region": "us-east",
+	})); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = src.Teardown(t.Context()) }()
+	var sink collectSink
+	err := src.Extract(t.Context(), &sink, filament.ExtractOpts{Resources: []string{"items"}, Parallelism: 1})
+	if err == nil || strings.Contains(err.Error(), `sekret\"key`) || !strings.Contains(err.Error(), "REDACTED") {
+		t.Fatalf("response error = %v, want JSON-escaped secret redacted", err)
+	}
+}
+
+func TestStreamErrorRedactsSecretInResponseBody(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte("invalid api_key sekret-key-123"))
+	}))
+	defer api.Close()
+
+	manifest := strings.Replace(querySecretManifest, "%BASE%", api.URL, 1)
+	manifest = strings.Replace(manifest, "    primary_key: [id]\n    response:", "    mode: stream\n    primary_key: [id]\n    stream:\n      type: ndjson\n    response:", 1)
+	src := NewManifest([]byte(manifest))
+	if err := src.Configure(t.Context(), filament.NewConfig(map[string]any{"api_key": "sekret-key-123", "region": "us-east"})); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = src.Teardown(t.Context()) }()
+	var sink collectSink
+	err := src.Extract(t.Context(), &sink, filament.ExtractOpts{Resources: []string{"items"}, Parallelism: 1})
+	if err == nil || strings.Contains(err.Error(), "sekret-key-123") || !strings.Contains(err.Error(), "REDACTED") {
+		t.Fatalf("stream response error = %v, want secret redacted", err)
+	}
+}
+
 func TestTransportErrorRedactsSecretQueryParams(t *testing.T) {
 	api := httptest.NewServer(http.NotFoundHandler())
 	baseURL := api.URL

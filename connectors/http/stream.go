@@ -52,7 +52,7 @@ func (c *Connector) streamResource(
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
 		return 0, &statusError{status: resp.StatusCode, msg: fmt.Sprintf("stream %s/%s %s HTTP %d: %s",
 			c.manifest.Name, res.Name, c.redactURL(req.URL),
-			resp.StatusCode, errs.FormatTruncated(string(body)))}
+			resp.StatusCode, errs.FormatTruncated(c.redactText(string(body))))}
 	}
 
 	resourceName, err := emittedResourceName(res, parent, c.env)
