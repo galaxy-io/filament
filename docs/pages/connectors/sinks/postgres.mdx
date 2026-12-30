@@ -81,6 +81,10 @@ With `schema_evolution` disabled, `EnsureSchema` runs per resource before extrac
    the table is emptied. Evolution is add-only. Type changes, dropped columns
    and nullability changes are not applied.
 
+PostgreSQL truncates identifiers to 63 bytes. Filament rejects a schema,
+resource or column name over that limit instead of letting two names that
+share a 63-byte prefix land in one table.
+
 **Full replacement**
 
 Filament copies replacement batches into private PostgreSQL temporary tables.

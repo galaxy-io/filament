@@ -26,6 +26,11 @@ func epochMode(mode filament.WriteMode) bool {
 // (ADD COLUMN IF NOT EXISTS) in legacy mode. With a schema policy enabled, the
 // entire diff is checked before transactional DDL.
 func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmodel.Schema) error {
+	if t.evolution == "" {
+		if err := validateLegacyIdentifiers(t.schema, resource, schema); err != nil {
+			return err
+		}
+	}
 	if t.transactionalWrites || t.modeFor(resource) == filament.WriteReplace {
 		t.writeMu.Lock()
 		defer t.writeMu.Unlock()
@@ -357,6 +362,49 @@ func (t *Sink) prepareColumnTypes(ctx context.Context, resource string, model ro
 		return rowmodel.Schema{}, builtin, err
 	}
 	return rowmodel.Schema{}, nil, nil
+}
+
+// invalidIdentifierError explains why a destination name cannot be used.
+// PostgreSQL truncates identifiers to 63 bytes, quoted ones included, so an
+// overlong name would silently merge into the table, column or schema whose
+// name shares its 63-byte prefix.
+func invalidIdentifierError(kind, name string) error {
+	if len(name) > 63 {
+		return fmt.Errorf("postgres sink: %s name %q is %d bytes, over PostgreSQL's 63-byte identifier limit; it would be truncated and could collide with another %s, so rename it", kind, name, len(name), kind)
+	}
+	return fmt.Errorf("postgres sink: invalid %s name %q", kind, name)
+}
+
+// validateLegacyIdentifiers rejects destination names PostgreSQL would
+// truncate before any DDL runs. The schema-evolution path already rejects
+// them through physicalSchema; legacy mode, the default, had no check, so
+// two resources differing only after byte 63 landed in one table.
+func validateLegacyIdentifiers(namespace, resource string, schema rowmodel.Schema) error {
+	check := func(kind, name string) error {
+		if validIdentifier(name) {
+			return nil
+		}
+		return invalidIdentifierError(kind, name)
+	}
+	if namespace != "" {
+		if err := check("schema", namespace); err != nil {
+			return err
+		}
+	}
+	if err := check("resource", resource); err != nil {
+		return err
+	}
+	for _, f := range schema.Fields {
+		if err := check("column", f.Name); err != nil {
+			return err
+		}
+	}
+	for _, k := range schema.PrimaryKey {
+		if err := check("primary key column", k); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ensureLegacySchema preserves additive DDL when no evolution policy is set.

@@ -99,6 +99,9 @@ func (t *Sink) Validate(cfg filament.Config) error {
 	if _, err := schemaPolicy(cfg.String("schema_evolution")); err != nil {
 		return err
 	}
+	if v := cfg.String("schema"); v != "" && !validIdentifier(v) {
+		return invalidIdentifierError("schema", v)
+	}
 	if _, err := pgconnection.Resolve(cfg, t.reverseTunnelHost); err != nil {
 		return fmt.Errorf("postgres sink: connection config: %w", err)
 	}
@@ -167,8 +170,8 @@ func (t *Sink) open(ctx context.Context, run filament.RunSpec, create bool) erro
 		return err
 	}
 	t.evolution = policy
-	if policy != "" && cfg.String("schema") != "" && !validIdentifier(cfg.String("schema")) {
-		return fmt.Errorf("invalid PostgreSQL schema name")
+	if cfg.String("schema") != "" && !validIdentifier(cfg.String("schema")) {
+		return invalidIdentifierError("schema", cfg.String("schema"))
 	}
 	resolved, err := pgconnection.Resolve(cfg, t.reverseTunnelHost)
 	if err != nil {
