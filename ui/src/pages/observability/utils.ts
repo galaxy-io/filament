@@ -81,6 +81,24 @@ export const createTimeframeSince = (
   );
 };
 
+const getObservabilityTzOffsetMinutes = (bucketStartMs: number) =>
+  -new Date(bucketStartMs).getTimezoneOffset();
+
+export const getObservabilityBucketStarts = (
+  timeframe: ObservabilityTimeframe,
+  bucketStartMs: number,
+): TimeseriesPoint["bucketStartMs"][] => {
+  const { granularity } = OBSERVABILITY_TIMEFRAME_TO_QUERY_MAP[timeframe];
+  const bucketDurationMs = OBSERVABILITY_GRANULARITY_TO_DURATION_MS_MAP[granularity];
+  const tzOffsetMs = (getObservabilityTzOffsetMinutes(bucketStartMs) * OBSERVABILITY_HOUR_MS) / 60;
+  const sinceMs = Number(createTimeframeSince(timeframe, bucketStartMs));
+  const firstBucketStartMs =
+    Math.floor((sinceMs + tzOffsetMs) / bucketDurationMs) * bucketDurationMs - tzOffsetMs;
+  return Array.from({ length: getObservabilityBucketCount(timeframe) }, (_, index) =>
+    BigInt(firstBucketStartMs + index * bucketDurationMs),
+  );
+};
+
 export const createObservabilityTimeseriesInput = (
   timeframe: ObservabilityTimeframe,
   bucketStartMs: number,
@@ -90,7 +108,7 @@ export const createObservabilityTimeseriesInput = (
     ...init,
     sinceMs: createTimeframeSince(timeframe, bucketStartMs),
     granularity: OBSERVABILITY_TIMEFRAME_TO_QUERY_MAP[timeframe].granularity,
-    tzOffsetMinutes: -new Date(bucketStartMs).getTimezoneOffset(),
+    tzOffsetMinutes: getObservabilityTzOffsetMinutes(bucketStartMs),
   });
 
 export const isObservabilityScrolledToEnd = (scroll: HTMLElement) =>

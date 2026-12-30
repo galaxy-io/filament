@@ -26,11 +26,9 @@ import {
 } from "@/pages/observability/constants";
 import type { ObservabilityTimeframe } from "@/pages/observability/types";
 import {
-  createTimeframeSince,
   formatBucketKey,
   getBucketLabelFormatter,
-  getBucketOffset,
-  getObservabilityBucketCount,
+  getObservabilityBucketStarts,
 } from "@/pages/observability/utils";
 
 import { isRunActive } from "@/utils/runs";
@@ -89,19 +87,17 @@ export const createObservabilityPipelinesCells = (
   const { granularity } = OBSERVABILITY_TIMEFRAME_TO_QUERY_MAP[timeframe];
   const completed = completedCounts.get(pipeline.id);
   const failed = failedCounts.get(pipeline.id);
-  const since = new Date(Number(createTimeframeSince(timeframe, bucketStartMs)));
-  const bucketCount = getObservabilityBucketCount(timeframe);
+  const bucketStarts = getObservabilityBucketStarts(timeframe, bucketStartMs);
   const { lastRun } = pipeline;
   const activeRun = lastRun && isRunActive(lastRun) ? lastRun : undefined;
 
-  return Array.from({ length: bucketCount }, (_, index) => {
-    const cellStartMs = BigInt(getBucketOffset(granularity, since, index));
+  return bucketStarts.map((cellStartMs, index) => {
     const bucketKey = formatBucketKey(cellStartMs);
     const completedCount = completed?.get(bucketKey) ?? 0;
     const failedCount = failed?.get(bucketKey) ?? 0;
     const cell = {
       bucketStartMs: cellStartMs,
-      liveRun: index === bucketCount - 1 ? activeRun : undefined,
+      liveRun: index === bucketStarts.length - 1 ? activeRun : undefined,
       completed: completedCount,
       failed: failedCount,
     };
