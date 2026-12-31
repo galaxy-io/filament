@@ -247,6 +247,16 @@ func (t *Sink) mergeInTransaction(ctx context.Context, tx pgx.Tx, tbl *table, b 
 		mask := pgx.Identifier{sqlfold.BatchMaskName(b)}.Sanitize()
 		ddl = mergeTempSQL(stage, append(slices.Clone(tbl.idents), mask), append(slices.Clone(tbl.types), "text"))
 		plan = sqlfold.Plan{Stage: stage, Target: tbl.qualified, Op: "_op", Ord: "_ord", Mask: mask, Columns: tbl.idents, Keys: pick(tbl.idents, tbl.keyIdx)}
+		// An inherited enum or domain value cannot be matched against
+		// the staged text in the resolution CASE, and the merge cast
+		// runs after resolution. Convert the inherited value back to
+		// the staged type so the existing cast applies as before.
+		plan.TargetValue = func(i int, v string) string {
+			if i < len(tbl.castTo) && tbl.castTo[i] != "" {
+				return "CAST(" + v + " AS " + tbl.types[i] + ")"
+			}
+			return v
+		}
 		plan.Fields.Add(b)
 	}
 	if _, err := tx.Exec(ctx, ddl); err != nil {

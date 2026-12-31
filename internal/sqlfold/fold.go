@@ -68,10 +68,14 @@ func (f *Fields) Add(b *arrowbatch.Batch) {
 
 // Plan takes quoted identifiers in input order. Stage and Target may use
 // different names. Value converts a staged value to the target type.
+// TargetValue converts an inherited target value to the staged type, for
+// destinations whose type cannot be matched against the staged type in
+// the resolution CASE.
 type Plan struct {
 	Stage, Target, Op, Ord, Mask string
 	Columns, Destination, Keys   []string
 	Value                        func(int, string) string
+	TargetValue                  func(int, string) string
 	Fields                       Fields
 	BigQuery                     bool
 }
@@ -122,7 +126,11 @@ func (p Plan) Query() string {
 			value = "FIRST_VALUE(" + value + ") OVER (" + partition + " ORDER BY CASE WHEN " + absent + " THEN 1 ELSE 0 END, " + ord + " DESC ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)"
 			ranked = append(ranked, "MAX(CASE WHEN "+absent+" THEN -1 ELSE "+ord+" END) OVER ("+partition+") AS a"+name)
 			at := "f.a" + name
-			result = "CASE WHEN " + at + " < 0 THEN t." + dst[i] + " ELSE " + result + " END"
+			inherited := "t." + dst[i]
+			if p.TargetValue != nil {
+				inherited = p.TargetValue(i, inherited)
+			}
+			result = "CASE WHEN " + at + " < 0 THEN " + inherited + " ELSE " + result + " END"
 			invalid = append(invalid, "("+at+" < 0 AND "+first+" IS NULL)", "(f.deleted_at >= 0 AND "+at+" <= f.deleted_at)")
 		}
 		// Convert the selected value once. Redshift stages JSON as text

@@ -347,7 +347,6 @@ func TestMergePreexistingEnumAndDomainColumns(t *testing.T) {
 			t.Fatalf("row = %q, want panic:1", got)
 		}
 	})
-
 }
 
 // TestReplaceSnapshotEnumAndDomainColumns runs a full-snapshot replace
@@ -480,7 +479,6 @@ func mergeApply(t *testing.T, ctx context.Context, s *Sink, policy filament.Writ
 	}
 	return s.Commit(ctx)
 }
-
 
 // mergeApplyPartial applies one partial update row whose unchanged fields
 // are inherited from the existing destination row.
