@@ -297,6 +297,57 @@ func TestMergePreexistingEnumAndDomainColumns(t *testing.T) {
 			t.Fatalf("m = %q, want calm", got)
 		}
 	})
+	t.Run("partial update inheriting an enum column", func(t *testing.T) {
+		ctx, s, policy := mergeSink(t)
+		if _, err := s.pool.Exec(ctx, `CREATE TABLE `+pgx.Identifier{s.schema, "t_enum_partial"}.Sanitize()+` (id integer PRIMARY KEY, m `+pgx.Identifier{s.schema, "mood"}.Sanitize()+`, v integer)`); err != nil {
+			t.Fatal(err)
+		}
+		model := rowmodel.Schema{Resource: "t_enum_partial", Engine: engine, Fields: []rowmodel.Field{
+			{Name: "id", Logical: rowmodel.LogicalInt32, Native: "integer"},
+			{Name: "m", Logical: rowmodel.LogicalString, Native: pgx.Identifier{s.schema, "mood"}.Sanitize()},
+			{Name: "v", Logical: rowmodel.LogicalInt32, Native: "integer"},
+		}, PrimaryKey: []string{"id"}}
+		if err := s.EnsureSchema(ctx, "t_enum_partial", model); err != nil {
+			t.Fatal(err)
+		}
+		if err := mergeApply(t, ctx, s, policy, "t_enum_partial", model, rowmodel.OpInsert, func(b *arrowbatch.Builder) { b.Int32(1); b.String("calm"); b.Int32(1) }); err != nil {
+			t.Fatal(err)
+		}
+		// The enum column is inherited from the existing row while v is
+		// assigned: resolution must not mix the destination enum type
+		// with the staged text.
+		if err := mergeApplyPartial(t, ctx, s, policy, "t_enum_partial", model, []int{1}, func(b *arrowbatch.Builder) { b.Int32(1); b.Null(); b.Int32(2) }); err != nil {
+			t.Fatal(err)
+		}
+		if got := mergeOne(t, ctx, s, `SELECT m::text || ':' || v::text FROM `+pgx.Identifier{s.schema, "t_enum_partial"}.Sanitize()+` WHERE id = 1`); got != "calm:2" {
+			t.Fatalf("row = %q, want calm:2", got)
+		}
+	})
+
+	t.Run("partial update assigning an enum column", func(t *testing.T) {
+		ctx, s, policy := mergeSink(t)
+		if _, err := s.pool.Exec(ctx, `CREATE TABLE `+pgx.Identifier{s.schema, "t_enum_partial"}.Sanitize()+` (id integer PRIMARY KEY, m `+pgx.Identifier{s.schema, "mood"}.Sanitize()+`, v integer)`); err != nil {
+			t.Fatal(err)
+		}
+		model := rowmodel.Schema{Resource: "t_enum_partial", Engine: engine, Fields: []rowmodel.Field{
+			{Name: "id", Logical: rowmodel.LogicalInt32, Native: "integer"},
+			{Name: "m", Logical: rowmodel.LogicalString, Native: pgx.Identifier{s.schema, "mood"}.Sanitize()},
+			{Name: "v", Logical: rowmodel.LogicalInt32, Native: "integer"},
+		}, PrimaryKey: []string{"id"}}
+		if err := s.EnsureSchema(ctx, "t_enum_partial", model); err != nil {
+			t.Fatal(err)
+		}
+		if err := mergeApply(t, ctx, s, policy, "t_enum_partial", model, rowmodel.OpInsert, func(b *arrowbatch.Builder) { b.Int32(1); b.String("calm"); b.Int32(1) }); err != nil {
+			t.Fatal(err)
+		}
+		if err := mergeApplyPartial(t, ctx, s, policy, "t_enum_partial", model, []int{2}, func(b *arrowbatch.Builder) { b.Int32(1); b.String("panic"); b.Null() }); err != nil {
+			t.Fatal(err)
+		}
+		if got := mergeOne(t, ctx, s, `SELECT m::text || ':' || v::text FROM `+pgx.Identifier{s.schema, "t_enum_partial"}.Sanitize()+` WHERE id = 1`); got != "panic:1" {
+			t.Fatalf("row = %q, want panic:1", got)
+		}
+	})
+
 }
 
 // TestReplaceSnapshotEnumAndDomainColumns runs a full-snapshot replace
@@ -407,6 +458,41 @@ func mergeApply(t *testing.T, ctx context.Context, s *Sink, policy filament.Writ
 	b := arrowbatch.NewBuilder(arrowbatch.Schema(model), nil, arrowbatch.Options{MaxRows: 100}, out)
 	write(b)
 	if err := b.EndRow(rowmodel.Meta{Op: op}); err != nil {
+		return err
+	}
+	if err := b.Flush(); err != nil {
+		return err
+	}
+	if err := b.Close(); err != nil {
+		return err
+	}
+	var err error
+	for _, batch := range out.chunks {
+		batch.Resource = resource
+		_, applyErr := s.Apply(ctx, batch, filament.ApplyOptions{Policy: policy})
+		batch.Release()
+		if applyErr != nil {
+			err = applyErr
+		}
+	}
+	if err != nil {
+		return err
+	}
+	return s.Commit(ctx)
+}
+
+
+// mergeApplyPartial applies one partial update row whose unchanged fields
+// are inherited from the existing destination row.
+func mergeApplyPartial(t *testing.T, ctx context.Context, s *Sink, policy filament.WritePolicy, resource string, model rowmodel.Schema, unchanged []int, write func(b *arrowbatch.Builder)) error {
+	t.Helper()
+	if err := s.Begin(ctx); err != nil {
+		return err
+	}
+	out := &collect{}
+	b := arrowbatch.NewBuilder(arrowbatch.Schema(model), nil, arrowbatch.Options{MaxRows: 100}, out)
+	write(b)
+	if err := b.EndRow(rowmodel.Meta{Op: rowmodel.OpUpdate, Unchanged: unchanged}); err != nil {
 		return err
 	}
 	if err := b.Flush(); err != nil {
