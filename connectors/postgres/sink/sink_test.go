@@ -154,6 +154,188 @@ func TestNumericWire(t *testing.T) {
 	}
 }
 
+// TestFoldCastsStagedColumnsToDestinationTypes covers the cast wiring in
+// both folds: the upsert fold casts in its SELECT list, and the merge fold
+// casts in both arms, so an enum primary key deletes through the folded
+// path and a delete whose key is built-in emits no cast.
+func TestFoldCastsStagedColumnsToDestinationTypes(t *testing.T) {
+	enum := &table{
+		qualified: `"public"."t_enum"`,
+		idents:    []string{`"id"`, `"m"`},
+		types:     []string{"integer", "text"},
+		castTo:    []string{"", `"public"."mood"`},
+		keyIdx:    []int{0},
+		temp:      `"_filament_t_enum"`,
+		mergeTemp: `"_filament_t_enum_merge"`,
+	}
+	got := upsertSQL(enum)
+	want := `INSERT INTO "public"."t_enum" ("id", "m") SELECT DISTINCT ON ("id") "id", CAST("m" AS "public"."mood") FROM "_filament_t_enum" ORDER BY "id", _ord DESC ON CONFLICT ("id") DO UPDATE SET "m" = excluded."m"`
+	if got != want {
+		t.Fatalf("upsert enum\n got %s\nwant %s", got, want)
+	}
+	merge := mergeSQL(enum)
+	// The non-key cast runs in the outer INSERT SELECT, after the _op
+	// filter removes delete rows: a delete carries NULL for m, and the
+	// inner select must not cast it.
+	wantMerge := `DELETE FROM "public"."t_enum" AS t USING (SELECT DISTINCT ON ("id") "id", _op FROM "_filament_t_enum_merge" ORDER BY "id", _ord DESC) AS s ` +
+		`WHERE t."id" = s."id" AND s._op = 2; ` +
+		`INSERT INTO "public"."t_enum" ("id", "m") SELECT "id", CAST("m" AS "public"."mood") FROM (SELECT DISTINCT ON ("id") "id", "m", _op FROM "_filament_t_enum_merge" ORDER BY "id", _ord DESC) AS s ` +
+		`WHERE s._op <> 2 ON CONFLICT ("id") DO UPDATE SET "m" = excluded."m"`
+	if merge != wantMerge {
+		t.Fatalf("merge enum\n got %s\nwant %s", merge, wantMerge)
+	}
+
+	domain := &table{
+		qualified: `"public"."t_dom"`,
+		idents:    []string{`"id"`, `"c_pos"`},
+		types:     []string{"integer", "text"},
+		castTo:    []string{"", `"public"."pos_int"`},
+		keyIdx:    []int{0},
+		temp:      `"_filament_t_dom"`,
+		mergeTemp: `"_filament_t_dom_merge"`,
+	}
+	got = upsertSQL(domain)
+	want = `INSERT INTO "public"."t_dom" ("id", "c_pos") SELECT DISTINCT ON ("id") "id", CAST("c_pos" AS "public"."pos_int") FROM "_filament_t_dom" ORDER BY "id", _ord DESC ON CONFLICT ("id") DO UPDATE SET "c_pos" = excluded."c_pos"`
+	if got != want {
+		t.Fatalf("upsert domain\n got %s\nwant %s", got, want)
+	}
+	// Same placement for a domain non-key column: the cast sits outside
+	// the DISTINCT ON subquery, behind the delete filter, so a delete
+	// with a NULL c_pos never casts it into the NOT NULL domain.
+	merge = mergeSQL(domain)
+	wantMerge = `DELETE FROM "public"."t_dom" AS t USING (SELECT DISTINCT ON ("id") "id", _op FROM "_filament_t_dom_merge" ORDER BY "id", _ord DESC) AS s ` +
+		`WHERE t."id" = s."id" AND s._op = 2; ` +
+		`INSERT INTO "public"."t_dom" ("id", "c_pos") SELECT "id", CAST("c_pos" AS "public"."pos_int") FROM (SELECT DISTINCT ON ("id") "id", "c_pos", _op FROM "_filament_t_dom_merge" ORDER BY "id", _ord DESC) AS s ` +
+		`WHERE s._op <> 2 ON CONFLICT ("id") DO UPDATE SET "c_pos" = excluded."c_pos"`
+	if merge != wantMerge {
+		t.Fatalf("merge domain\n got %s\nwant %s", merge, wantMerge)
+	}
+
+	enumKey := &table{
+		qualified: `"public"."t_enum_pk"`,
+		idents:    []string{`"m"`, `"v"`},
+		types:     []string{"text", "integer"},
+		castTo:    []string{`"public"."mood"`, ""},
+		keyIdx:    []int{0},
+		temp:      `"_filament_t_enum_pk"`,
+		mergeTemp: `"_filament_t_enum_pk_merge"`,
+	}
+	got = upsertSQL(enumKey)
+	want = `INSERT INTO "public"."t_enum_pk" ("m", "v") SELECT DISTINCT ON ("m") CAST("m" AS "public"."mood"), "v" FROM "_filament_t_enum_pk" ORDER BY "m", _ord DESC ON CONFLICT ("m") DO UPDATE SET "v" = excluded."v"`
+	if got != want {
+		t.Fatalf("upsert enum key\n got %s\nwant %s", got, want)
+	}
+	// The folded delete casts the staged key to the enum type, so the
+	// match compares enum to enum instead of failing across types. The
+	// key cast stays in the inner select for dedup and matching.
+	merge = mergeSQL(enumKey)
+	wantMerge = `DELETE FROM "public"."t_enum_pk" AS t USING (SELECT DISTINCT ON ("m") CAST("m" AS "public"."mood"), _op FROM "_filament_t_enum_pk_merge" ORDER BY "m", _ord DESC) AS s ` +
+		`WHERE t."m" = s."m" AND s._op = 2; ` +
+		`INSERT INTO "public"."t_enum_pk" ("m", "v") SELECT "m", "v" FROM (SELECT DISTINCT ON ("m") CAST("m" AS "public"."mood"), "v", _op FROM "_filament_t_enum_pk_merge" ORDER BY "m", _ord DESC) AS s ` +
+		`WHERE s._op <> 2 ON CONFLICT ("m") DO UPDATE SET "v" = excluded."v"`
+	if merge != wantMerge {
+		t.Fatalf("merge enum key\n got %s\nwant %s", merge, wantMerge)
+	}
+}
+
+// TestBinaryStringQualifiedUserType covers the destinationTypes minor: a
+// user-defined type that shares a built-in name arrives schema-qualified
+// from destinationTypes, so it must not pick the built-in binary renderer.
+// The unqualified built-in spelling still does.
+func TestBinaryStringQualifiedUserType(t *testing.T) {
+	if binaryString("jsonb") == nil {
+		t.Fatal("built-in jsonb lost its binary renderer")
+	}
+	for _, typ := range []string{`"app"."jsonb"`, `"app"."uuid"`, `"app"."numeric"`, `"app"."text"`} {
+		if binaryString(typ) != nil {
+			t.Fatalf("%s must not pick a built-in binary renderer", typ)
+		}
+	}
+}
+
+func TestCastFor(t *testing.T) {
+	tests := []struct {
+		staged, dest string
+		builtin      bool
+		assignable   bool
+		want         string
+	}{
+		{"text", "mood", false, false, "mood"},
+		{"text", "pos_int", false, false, "pos_int"},
+		{"integer", "pos_int", false, true, ""},
+		{"text", "short_text", false, true, ""},
+		{"text", "mood[]", false, false, "mood[]"},
+		{"text", `"public"."mood"`, false, false, `"public"."mood"`},
+		{"text", "text", true, false, ""},
+		{"text", "character varying(10)", true, false, ""},
+		{"timestamptz", "timestamp with time zone", true, false, ""},
+		{"integer", "integer", true, false, ""},
+		{"text", "", false, false, ""},
+	}
+	for _, tt := range tests {
+		if got := castFor(tt.staged, tt.dest, tt.builtin, tt.assignable); got != tt.want {
+			t.Errorf("castFor(%q, %q, %v, %v) = %q, want %q", tt.staged, tt.dest, tt.builtin, tt.assignable, got, tt.want)
+		}
+	}
+}
+
+func TestAssignmentCheck(t *testing.T) {
+	// OIDs are stand-ins: text 25, text[] 1009, mood 16384, mood[] 16385,
+	// varchar 1043. Only the choice of which OID is checked matters.
+	tests := []struct {
+		staged           string
+		baseOID, elemOID uint32
+		wantType         string
+		wantOID          uint32
+	}{
+		// A scalar staged value against a domain over text[] must check
+		// the array type itself: the element (text) would look
+		// assignment-compatible while the merge still fails with 42804.
+		{"text", 1009, 25, "text", 1009},
+		// An array staged value checks the element type, as before.
+		{"text[]", 1009, 25, "text", 25},
+		{"text[]", 16385, 16384, "text", 16384},
+		// Scalar against a scalar destination checks the base type.
+		{"text", 1043, 1043, "text", 1043},
+		{"text", 16384, 16384, "text", 16384},
+	}
+	for _, tt := range tests {
+		if gotType, gotOID := assignmentCheck(tt.staged, tt.baseOID, tt.elemOID); gotType != tt.wantType || gotOID != tt.wantOID {
+			t.Errorf("assignmentCheck(%q, %d, %d) = (%q, %d), want (%q, %d)", tt.staged, tt.baseOID, tt.elemOID, gotType, gotOID, tt.wantType, tt.wantOID)
+		}
+	}
+}
+
+func TestQualifyCastTarget(t *testing.T) {
+	tests := []struct {
+		schema, formatted, want string
+	}{
+		{"public", "mood", `"public"."mood"`},
+		{"public", "mood[]", `"public"."mood"[]`},
+		{"public", "pos_int", `"public"."pos_int"`},
+		// format_type qualifies only when the type is not visible on the
+		// current search_path, so the schema from pg_type wins.
+		{"drift_abc123", `"drift_abc123"."mood"`, `"drift_abc123"."mood"`},
+		{"drift_abc123", "mood", `"drift_abc123"."mood"`},
+		{"drift_abc123", "mood[]", `"drift_abc123"."mood"[]`},
+		// A temp table with the same name as a destination type must not
+		// win the unqualified lookup.
+		{"public", "_filament_users", `"public"."_filament_users"`},
+		{"public", "geometry(Point,4326)", `"public"."geometry"(Point,4326)`},
+		// A quoted name may contain dots or parentheses: the scan only
+		// splits on dots and parens outside quotes.
+		{"public", `"order.status"`, `"public"."order.status"`},
+		{"public", `"public"."order.status"`, `"public"."order.status"`},
+		{"public", `"weird(name)"`, `"public"."weird(name)"`},
+		{"public", `"order.status"[]`, `"public"."order.status"[]`},
+	}
+	for _, tt := range tests {
+		if got := qualifyCastTarget(tt.schema, tt.formatted); got != tt.want {
+			t.Errorf("qualifyCastTarget(%q, %q) = %q, want %q", tt.schema, tt.formatted, got, tt.want)
+		}
+	}
+}
+
 type collect struct{ chunks []*arrowbatch.Batch }
 
 func (c *collect) Chunk(ch *arrowbatch.Batch) error { c.chunks = append(c.chunks, ch); return nil }
@@ -172,6 +354,17 @@ func TestCopierPicksFormat(t *testing.T) {
 	c = newCopier(schema, []int{0}, []string{"bigint"})
 	if !c.binary {
 		t.Fatal("bigint column has a binary form")
+	}
+	// A direct COPY renders for the destination types: a domain or enum
+	// destination has no binary send form for the staged text, so the
+	// whole table rides the text format instead of failing the COPY.
+	for _, typ := range []string{"pos_int", "mood", "mood[]", "tags"} {
+		if c := newCopier(schema, []int{0, 1}, []string{"bigint", typ}); c.binary {
+			t.Fatalf("%s destination must force text COPY", typ)
+		}
+	}
+	if c := newCopier(schema, []int{0, 1}, []string{"bigint", "text"}); !c.binary {
+		t.Fatal("text destination keeps binary COPY")
 	}
 	col := &collect{}
 	b := arrowbatch.NewBuilder(schema, nil, arrowbatch.Options{MaxRows: 4}, col)
@@ -218,7 +411,7 @@ func TestCopierRejectsUnpreparedBatchSchema(t *testing.T) {
 		{idents: []string{`"value"`}, types: []string{"text"}},
 		{idents: []string{`"payload_field"`, `"value"`}, types: []string{"text", "text"}},
 	} {
-		if _, err := tbl.copierFor(rows); err == nil {
+		if _, err := tbl.copierFor(rows, false); err == nil {
 			t.Fatal("unprepared COPY layout accepted")
 		}
 	}

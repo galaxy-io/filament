@@ -57,12 +57,16 @@ type table struct {
 	qualified  string
 	idents     []string // sanitized column names, schema order
 	types      []string // Postgres column types, schema order
+	destTypes  []string // destination table's actual column types, schema order; direct COPYs render for these, temp-table COPYs for types
+	castTo     []string // destination type to cast each staged column to, schema order; "" when the staged value lands as-is
 	keyIdx     []int    // primary-key positions in schema order
 	addColumns []string // legacy replacement DDL, applied only after transactional truncate
 
-	mu         sync.Mutex
-	copySchema *arrow.Schema
-	copier     *copier
+	mu               sync.Mutex
+	copySchema       *arrow.Schema
+	copier           *copier
+	directCopySchema *arrow.Schema
+	directCopier     *copier // direct-to-destination COPYs, rendered for destTypes
 
 	// Key-based paths land in a per-connection temp table (rows with their
 	// position for the upsert, and with their operation too for the merge) and

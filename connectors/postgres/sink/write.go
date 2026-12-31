@@ -68,8 +68,11 @@ func (t *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.App
 }
 
 // copierFor keeps only the last renderer. Fitted batches can each have a
-// distinct schema pointer even when all their column types match.
-func (tbl *table) copierFor(rows arrow.RecordBatch) (*copier, error) {
+// distinct schema pointer even when all their column types match. A direct
+// COPY lands in the destination table (or a replacement stage built with
+// its physical types), so it renders for the destination column types; a
+// temp-table COPY renders for the staged types.
+func (tbl *table) copierFor(rows arrow.RecordBatch, direct bool) (*copier, error) {
 	schema := rows.Schema()
 	if tbl.input != nil && !tbl.input.Equal(schema) {
 		return nil, blocked(tbl.model.Resource, "batch schema differs from the schema prepared for writing")
@@ -84,22 +87,34 @@ func (tbl *table) copierFor(rows arrow.RecordBatch) (*copier, error) {
 	}
 	tbl.mu.Lock()
 	defer tbl.mu.Unlock()
-	if tbl.copySchema != nil && tbl.copySchema.Equal(schema) {
+	if direct {
+		if tbl.directCopySchema != nil && tbl.directCopySchema.Equal(schema) {
+			return tbl.directCopier, nil
+		}
+	} else if tbl.copySchema != nil && tbl.copySchema.Equal(schema) {
 		return tbl.copier, nil
 	}
 	idx := make([]int, schema.NumFields())
 	for i := range idx {
 		idx[i] = i
 	}
-	c := newCopier(schema, idx, tbl.types)
-	tbl.copySchema, tbl.copier = schema, c
+	types := tbl.types
+	if direct && tbl.destTypes != nil {
+		types = tbl.destTypes
+	}
+	c := newCopier(schema, idx, types)
+	if direct {
+		tbl.directCopySchema, tbl.directCopier = schema, c
+	} else {
+		tbl.copySchema, tbl.copier = schema, c
+	}
 	return c, nil
 }
 
 // write COPYs the whole batch into the table.
 func (t *Sink) write(ctx context.Context, tbl *table, b *arrowbatch.Batch) (filament.WriteReceipt, error) {
 	rows := b.Rows()
-	c, err := tbl.copierFor(rows)
+	c, err := tbl.copierFor(rows, true)
 	if err != nil {
 		return filament.WriteReceipt{}, err
 	}
@@ -171,7 +186,7 @@ func (t *Sink) upsertRange(ctx context.Context, tx pgx.Tx, tbl *table, b *arrowb
 		return 0, 0, copyError("temp table", b.Resource, b.Seq, err)
 	}
 	rows := b.Rows()
-	c, err := tbl.copierFor(rows)
+	c, err := tbl.copierFor(rows, false)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -232,13 +247,23 @@ func (t *Sink) mergeInTransaction(ctx context.Context, tx pgx.Tx, tbl *table, b 
 		mask := pgx.Identifier{sqlfold.BatchMaskName(b)}.Sanitize()
 		ddl = mergeTempSQL(stage, append(slices.Clone(tbl.idents), mask), append(slices.Clone(tbl.types), "text"))
 		plan = sqlfold.Plan{Stage: stage, Target: tbl.qualified, Op: "_op", Ord: "_ord", Mask: mask, Columns: tbl.idents, Keys: pick(tbl.idents, tbl.keyIdx)}
+		// An inherited enum or domain value cannot be matched against
+		// the staged text in the resolution CASE, and the merge cast
+		// runs after resolution. Convert the inherited value back to
+		// the staged type so the existing cast applies as before.
+		plan.TargetValue = func(i int, v string) string {
+			if i < len(tbl.castTo) && tbl.castTo[i] != "" {
+				return "CAST(" + v + " AS " + tbl.types[i] + ")"
+			}
+			return v
+		}
 		plan.Fields.Add(b)
 	}
 	if _, err := tx.Exec(ctx, ddl); err != nil {
 		return filament.WriteReceipt{}, copyError("merge temp table", b.Resource, b.Seq, err)
 	}
 	rows := b.Rows()
-	c, err := tbl.copierFor(rows)
+	c, err := tbl.copierFor(rows, false)
 	if err != nil {
 		return filament.WriteReceipt{}, err
 	}

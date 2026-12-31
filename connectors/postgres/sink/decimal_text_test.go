@@ -18,7 +18,7 @@ func TestCopierReusesEquivalentSchemas(t *testing.T) {
 		builder := array.NewRecordBuilder(memory.DefaultAllocator, schema)
 		rows := builder.NewRecordBatch()
 		builder.Release()
-		c, err := tbl.copierFor(rows)
+		c, err := tbl.copierFor(rows, false)
 		rows.Release()
 		if err != nil {
 			t.Fatal(err)
