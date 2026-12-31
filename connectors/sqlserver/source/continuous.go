@@ -528,6 +528,9 @@ func (p *changePoller) start(ctx context.Context) (bool, error) {
 			}
 			return false, fmt.Errorf("sqlserver continuous: %w", err)
 		}
+		if err := p.source.prepareUncaptured(ctx, ct); err != nil {
+			return false, err
+		}
 		if ct.plan.rotating && ct.plan.stop.compare(end) < 0 {
 			end = ct.plan.stop
 		}

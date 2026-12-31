@@ -153,6 +153,14 @@ column added later is not captured, and a run fails while a selected column is
 missing. SQL Server allows two capture instances per table, so add a second one
 that captures the new column.
 
+For a nullable column added without a `DEFAULT`, changes committed strictly
+before its `ddl_lsn` emit `NULL`. Changes at or after that LSN, columns with a
+default or `NOT NULL`, and ambiguous DDL history still fail closed with the
+uncaptured-column error.
+
+An update touching only the new column between the `ALTER TABLE` and creation
+of the second capture instance is not visible to the old capture instance.
+
 The source reads the old instance up to the
 point the new one starts, then moves to the new one in the same run. Disable
 the old instance once every pipeline has moved past it.

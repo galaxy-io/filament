@@ -31,14 +31,15 @@ import (
 
 // column is one catalog column of a table.
 type column struct {
-	name      string
-	typeName  string // base system type, or the CLR type name
-	maxLength int    // bytes; -1 for (max)
-	precision int
-	scale     int
-	nullable  bool
-	pkOrder   int    // 1-based position in the primary key; 0 = not a key column
-	collation string // the column's collation; empty for a non-character type
+	name       string
+	typeName   string // base system type, or the CLR type name
+	maxLength  int    // bytes; -1 for (max)
+	precision  int
+	scale      int
+	nullable   bool
+	hasDefault bool
+	pkOrder    int    // 1-based position in the primary key; 0 = not a key column
+	collation  string // the column's collation; empty for a non-character type
 }
 
 // decl renders the column's declared type, the form CAST targets and
