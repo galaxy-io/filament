@@ -140,3 +140,30 @@ func TestSchemaLockHeldUntilWriteTransactionEnds(t *testing.T) {
 		t.Fatalf("removed table did not block: %v", err)
 	}
 }
+
+func TestLegacyAddsRequiredColumnNullableToPopulatedTable(t *testing.T) {
+	for name, ingestion := range map[string]filament.IngestionType{"append": filament.IngestionIncrementalAppend, "upsert": filament.IngestionIncrementalUpsert} {
+		t.Run(name, func(t *testing.T) {
+			ctx, s, _ := driftSink(t, "", ingestion, false)
+			if err := s.EnsureSchema(ctx, "items", driftModel()); err != nil {
+				t.Fatal(err)
+			}
+			table := pgx.Identifier{s.schema, "items"}.Sanitize()
+			if _, err := s.pool.Exec(ctx, "INSERT INTO "+table+" (id) VALUES (1)"); err != nil {
+				t.Fatal(err)
+			}
+			next := driftModel()
+			next.Fields = append(next.Fields, rowmodel.Field{Name: "flag", Logical: rowmodel.LogicalBool})
+			if err := s.EnsureSchema(ctx, "items", next); err != nil {
+				t.Fatalf("adding a required column to a populated table: %v", err)
+			}
+			var nullable string
+			if err := s.pool.QueryRow(ctx, "SELECT is_nullable FROM information_schema.columns WHERE table_schema=$1 AND table_name='items' AND column_name='flag'", s.schema).Scan(&nullable); err != nil {
+				t.Fatal(err)
+			}
+			if nullable != "YES" {
+				t.Fatalf("flag is_nullable = %s, want YES", nullable)
+			}
+		})
+	}
+}

@@ -23,7 +23,7 @@ func epochMode(mode filament.WriteMode) bool {
 // EnsureSchema creates resource's typed table from schema (Postgres column types, NOT
 // NULL, primary key) without discarding existing rows, and prepares the
 // resource's COPY and fold statements. A pre-existing table gains any new columns
-// (ADD COLUMN IF NOT EXISTS) in legacy mode. With a schema policy enabled, the
+// (ADD COLUMN IF NOT EXISTS, as nullable) in legacy mode. With a schema policy enabled, the
 // entire diff is checked before transactional DDL.
 func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmodel.Schema) error {
 	if t.transactionalWrites || t.modeFor(resource) == filament.WriteReplace {
@@ -380,7 +380,12 @@ func (t *Sink) ensureLegacySchema(ctx context.Context, resource string, schema r
 		}
 	}
 	for i := range schema.Fields {
-		if _, err := exec(ctx, "ALTER TABLE "+qualified+" ADD COLUMN IF NOT EXISTS "+cols[i]); err != nil {
+		col := cols[i]
+		if !t.transactionalWrites || !t.transformedWrite {
+			// Existing rows have no value for a new column, so it cannot be NOT NULL.
+			col = strings.TrimSuffix(col, " NOT NULL")
+		}
+		if _, err := exec(ctx, "ALTER TABLE "+qualified+" ADD COLUMN IF NOT EXISTS "+col); err != nil {
 			var pgErr *pgconn.PgError
 			if t.transactionalWrites && t.transformedWrite && errors.As(err, &pgErr) && pgErr.Code == "23502" {
 				return blocked(resource, fmt.Sprintf("cannot add required transform column %q to existing rows. Migrate the destination schema before resuming", schema.Fields[i].Name))
