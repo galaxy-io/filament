@@ -381,7 +381,7 @@ func (t *Sink) ensureLegacySchema(ctx context.Context, resource string, schema r
 	}
 	for i := range schema.Fields {
 		col := cols[i]
-		if !(t.transactionalWrites && t.transformedWrite) {
+		if !t.transactionalWrites || !t.transformedWrite {
 			// Existing rows have no value for a new column, so it cannot be NOT NULL.
 			col = strings.TrimSuffix(col, " NOT NULL")
 		}
