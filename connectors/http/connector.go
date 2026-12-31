@@ -312,3 +312,16 @@ func buildLimiter(rl manifest.RateLimit) request.Limiter {
 // SetOAuthStore binds token storage for one authorization before configuration.
 // Both extraction and connection testing use it. Nil keeps in-memory tokens.
 func (c *Connector) SetOAuthStore(store oauth.Store) { c.oauthStore = store }
+
+// loadManifestForSpec parses/loads the manifest if not already cached,
+// without building auth/client/builder — just enough for config schema
+// resolution in Open/Spec.
+func (c *Connector) loadManifestForSpec() (*manifest.Manifest, error) {
+	if c.manifest != nil {
+		return c.manifest, nil
+	}
+	if len(c.manifestData) > 0 {
+		return manifest.Parse(c.manifestData)
+	}
+	return manifest.Load(c.manifestPath)
+}
