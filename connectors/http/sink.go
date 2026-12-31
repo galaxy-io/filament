@@ -40,13 +40,16 @@ func NewSinkManifest(manifestData []byte) *Sink {
 	return s
 }
 
+// SetManifestPath sets the path to the manifest file this sink loads on Open.
 func (s *Sink) SetManifestPath(path string) { s.conn.SetManifestPath(path) }
-func (s *Sink) SetManifestData(data []byte) { s.conn.SetManifestData(data) }
-func (s *Sink) Name() string                { return "http" }
 
-var (
-	_ filament.Sink = (*Sink)(nil)
-)
+// SetManifestData sets raw manifest bytes this sink loads on Open, in place of a file path.
+func (s *Sink) SetManifestData(data []byte) { s.conn.SetManifestData(data) }
+
+// Name returns the connector name, "http".
+func (s *Sink) Name() string { return "http" }
+
+var _ filament.Sink = (*Sink)(nil)
 
 // Spec describes config schema and the single write policy this v1 sink
 // supports. Writable resources (ones with a `writes` block) aren't known
@@ -147,10 +150,7 @@ func (s *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.App
 	n := b.NumRows()
 	var bytesWritten int64
 	for i := 0; i < n; i++ {
-		row, err := stringifyRow(rows, i)
-		if err != nil {
-			return filament.WriteReceipt{}, fmt.Errorf("http sink: row %d: %w", i, err)
-		}
+		row := stringifyRow(rows, i)
 		scope := template.Scope{Config: s.conn.creds, Env: s.conn.env, Row: row}
 
 		build := func(ctx context.Context) (*http.Request, error) {
@@ -160,6 +160,7 @@ func (s *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.App
 		if err != nil {
 			return filament.WriteReceipt{}, fmt.Errorf("http sink: row %d: %w", i, err)
 		}
+
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			return filament.WriteReceipt{}, fmt.Errorf("http sink: row %d: upsert %s %s: status %d: %s",
 				i, op.Method, op.Path, resp.StatusCode, formatHTTPErrorBody(body))
@@ -193,13 +194,13 @@ func (s *Sink) Close(ctx context.Context) error { return nil }
 // format rather than failing the whole batch -- acceptable for v1 since
 // manifest validation (see validateResourceWrites) already restricts which
 // fields a write op can reference.
-func stringifyRow(rec arrow.RecordBatch, i int) (map[string]string, error) {
+func stringifyRow(rec arrow.RecordBatch, i int) map[string]string {
 	out := make(map[string]string, int(rec.NumCols()))
 	for c := 0; c < int(rec.NumCols()); c++ {
 		col := rec.Column(c)
 		name := rec.Schema().Field(c).Name
 		if col.IsNull(i) {
-			continue // absent key: write op's {{row.x}} with no default errors, as intended
+			continue
 		}
 		switch v := col.(type) {
 		case *array.String:
@@ -216,5 +217,5 @@ func stringifyRow(rec arrow.RecordBatch, i int) (map[string]string, error) {
 			out[name] = fmt.Sprintf("%v", col.GetOneForMarshal(i))
 		}
 	}
-	return out, nil
+	return out
 }
