@@ -370,7 +370,7 @@ func TestUnbracketedNullableAddEmitsNullAndRotates(t *testing.T) {
 	}
 }
 
-func TestAmbiguousColumnAddFailsClosed(t *testing.T) {
+func TestTwoSeparateNullableColumnAddsOnSameCaptureInstanceFailClosed(t *testing.T) {
 	tbl := cdcTestTable("id", "added")
 	tbl.cols[1].nullable = true
 	old := instance(t, "dbo_orders", "00000010000000000001", "id")
