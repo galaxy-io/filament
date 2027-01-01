@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"net/http"
 
@@ -10,6 +11,7 @@ import (
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/connectors/http/internal/scalar"
 	"github.com/galaxy-io/filament/connectors/http/manifest"
 	"github.com/galaxy-io/filament/connectors/http/template"
 )
@@ -54,11 +56,20 @@ var _ filament.Sink = (*Sink)(nil)
 // Spec describes config schema and the single write policy this v1 sink
 // supports. Writable resources (ones with a `writes` block) aren't known
 // until the manifest loads in Open, same constraint Source.Spec documents for
-// its read side.
+// its read side. The catalog calls Spec() on fresh instances without calling
+// Open first, so the manifest is parsed here too (not just cached from Open).
 func (s *Sink) Spec() filament.SinkSpec {
 	var cfg filament.ConfigSchema
-	if s.conn.manifest != nil {
-		cfg = configSchemaFromManifest(s.conn.manifest)
+	if m, err := s.conn.loadManifestForSpec(); err == nil && m != nil {
+		cfg = configSchemaFromManifest(m)
+	}
+	policies := filament.WriteCapabilities(filament.IngestionFullUpsert)
+	for i := range policies {
+		// Record, not Batch: each row becomes visible independently as its
+		// own request completes, so a later row failing does not roll back
+		// earlier ones. Durability stays after_apply (the default) — nothing
+		// is staged, so there's nothing to wait for at Commit.
+		policies[i].Atomicity = filament.AtomicityRecord
 	}
 	return filament.SinkSpec{
 		Name:        "http",
@@ -67,11 +78,7 @@ func (s *Sink) Spec() filament.SinkSpec {
 		Version:     "1",
 		Config:      cfg,
 		Capabilities: filament.SinkCapabilities{
-			// Each row lands as its own request immediately (no staging), so
-			// the default WriteCapability durability (after_apply) is correct
-			// as-is — unlike meilisearch's async task queue, there is nothing
-			// to wait for at Commit.
-			WritePolicies: filament.WriteCapabilities(filament.IngestionFullUpsert),
+			WritePolicies: policies,
 		},
 	}
 }
@@ -93,6 +100,27 @@ func (s *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 	s.conn.SetCredentials(credentialsFromConfig(filament.NewConfig(run.Sink.Config), m.Config))
 	if err := s.conn.Configure(ctx); err != nil {
 		return fmt.Errorf("http sink: open: %w", err)
+	}
+	// A write silently becoming a GET on redirect (301/302/303 drop the
+	// body and change the method) would make Apply report rows as written
+	// when they were not. 307/308 preserve method+body and are left alone.
+	// This only touches this Sink's own *Connector/*http.Client instance —
+	// Source builds a separate Connector, so its redirect behavior for reads
+	// is untouched.
+	s.conn.client.CheckRedirect = rejectMethodChangingRedirect
+	return nil
+}
+
+// rejectMethodChangingRedirect refuses a redirect that changes the request
+// method. Go's client already rewrites the method to GET itself for
+// 301/302/303 before calling this, so comparing against the original
+// request's method is enough to detect and reject it.
+func rejectMethodChangingRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) == 0 {
+		return nil
+	}
+	if req.Method != via[0].Method {
+		return fmt.Errorf("http sink: refusing redirect that changes method %s -> %s", via[0].Method, req.Method)
 	}
 	return nil
 }
@@ -149,6 +177,7 @@ func (s *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.App
 	rows := b.Rows()
 	n := b.NumRows()
 	var bytesWritten int64
+	var lastURI string
 	for i := 0; i < n; i++ {
 		row := stringifyRow(rows, i)
 		scope := template.Scope{Config: s.conn.creds, Env: s.conn.env, Row: row}
@@ -160,16 +189,23 @@ func (s *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.App
 		if err != nil {
 			return filament.WriteReceipt{}, fmt.Errorf("http sink: row %d: %w", i, err)
 		}
-
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			return filament.WriteReceipt{}, fmt.Errorf("http sink: row %d: upsert %s %s: status %d: %s",
 				i, op.Method, op.Path, resp.StatusCode, formatHTTPErrorBody(body))
 		}
-		bytesWritten += int64(len(body))
+		// Count the request payload we actually sent, not the response body
+		// (e.g. a 204 with a nonempty request would otherwise count as 0
+		// bytes written).
+		if resp.Request != nil && resp.Request.ContentLength > 0 {
+			bytesWritten += resp.Request.ContentLength
+		}
+		if resp.Request != nil && resp.Request.URL != nil {
+			lastURI = resp.Request.URL.String()
+		}
 	}
 
 	return filament.WriteReceipt{
-		URI:      fmt.Sprintf("http://%s%s", s.conn.builder.BaseURL, op.Path),
+		URI:      lastURI,
 		Bytes:    bytesWritten,
 		Rows:     n,
 		WriteCRC: b.IntegrityCRC(),
@@ -190,29 +226,42 @@ func (s *Sink) Abort(ctx context.Context) error { return nil }
 func (s *Sink) Close(ctx context.Context) error { return nil }
 
 // stringifyRow reads row i of rec into a flat map[string]string for the `row`
-// template scope. Unsupported/unknown array types fall back to a Go %v
-// format rather than failing the whole batch -- acceptable for v1 since
-// manifest validation (see validateResourceWrites) already restricts which
-// fields a write op can reference.
+// template scope. Numeric/boolean values use the connector's canonical
+// scalar.String conversion so the text sent over the wire matches what's
+// used elsewhere in this connector (e.g. JSON decoding). Unsupported types
+// fall back to a Go %v format.
 func stringifyRow(rec arrow.RecordBatch, i int) map[string]string {
 	out := make(map[string]string, int(rec.NumCols()))
 	for c := 0; c < int(rec.NumCols()); c++ {
 		col := rec.Column(c)
 		name := rec.Schema().Field(c).Name
 		if col.IsNull(i) {
+			// Render as empty string rather than dropping the key: dropping
+			// it makes an op's {{row.x}} (with no default) fail the whole
+			// row with ErrTemplateMissingKey, which is worse than sending an
+			// empty value. NOTE: this does not yet distinguish null from ""
+			// in a JSON body — both render the same. Representing a true
+			// JSON null needs Scope.Row to carry presence/nullness instead
+			// of plain strings, which is a template-package change; tracked
+			// as a follow-up, not done here.
+			out[name] = ""
 			continue
 		}
 		switch v := col.(type) {
 		case *array.String:
 			out[name] = v.Value(i)
 		case *array.Boolean:
-			out[name] = fmt.Sprintf("%t", v.Value(i))
+			out[name], _ = scalar.String(v.Value(i))
 		case *array.Int64:
-			out[name] = fmt.Sprintf("%d", v.Value(i))
+			out[name], _ = scalar.String(v.Value(i))
 		case *array.Int32:
-			out[name] = fmt.Sprintf("%d", v.Value(i))
+			out[name], _ = scalar.String(v.Value(i))
 		case *array.Float64:
-			out[name] = fmt.Sprintf("%g", v.Value(i))
+			out[name], _ = scalar.String(v.Value(i))
+		case *array.Binary:
+			out[name] = base64.StdEncoding.EncodeToString(v.Value(i))
+		case *array.FixedSizeBinary:
+			out[name] = base64.StdEncoding.EncodeToString(v.Value(i))
 		default:
 			out[name] = fmt.Sprintf("%v", col.GetOneForMarshal(i))
 		}
